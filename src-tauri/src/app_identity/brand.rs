@@ -112,6 +112,13 @@ pub(super) fn is_system_or_generic_dir(name: &str) -> bool {
             | "tools"
             | "software"
             | "portable"
+            | "applications"
+            | "contents"
+            | "macos"
+            | "opt"
+            | "usr"
+            | "home"
+            | "share"
     ) {
         return true;
     }
@@ -124,19 +131,24 @@ pub(super) fn is_system_or_generic_dir(name: &str) -> bool {
 }
 
 pub fn extract_install_dir_name(exe_path: &str) -> Option<String> {
-    let path = Path::new(exe_path);
-    let mut curr = path.parent()?;
-    for _ in 0..5 {
-        let Some(name) = curr.file_name().and_then(|n| n.to_str()).map(str::trim) else {
-            break;
-        };
+    let parts: Vec<&str> = exe_path
+        .trim()
+        .split(|c| c == '/' || c == '\\')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.len() <= 1 {
+        return None;
+    }
+    for &raw_name in parts[..parts.len() - 1].iter().rev().take(5) {
+        let name = raw_name
+            .strip_suffix(".app")
+            .or_else(|| raw_name.strip_suffix(".App"))
+            .unwrap_or(raw_name)
+            .trim();
         if !is_system_or_generic_dir(name) {
             return Some(name.to_string());
         }
-        let Some(parent) = curr.parent() else {
-            break;
-        };
-        curr = parent;
     }
     None
 }

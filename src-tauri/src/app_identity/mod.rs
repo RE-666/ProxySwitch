@@ -2,8 +2,6 @@ use std::collections::{HashMap, HashSet};
 #[cfg(target_os = "windows")]
 use std::ffi::c_void;
 use std::path::Path;
-#[cfg(any(target_os = "windows", target_os = "macos"))]
-use std::sync::{Mutex, OnceLock};
 
 use base64::Engine;
 

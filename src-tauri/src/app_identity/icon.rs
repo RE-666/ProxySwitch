@@ -1,4 +1,6 @@
 use super::*;
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn rgba_to_png_data_url(width: u32, height: u32, rgba: &[u8]) -> Option<String> {
     if width == 0 || height == 0 || rgba.len() != (width as usize * height as usize * 4) {
         return None;
@@ -176,6 +178,7 @@ unsafe fn extract_hicon_to_data_url(hicon: *mut c_void) -> Option<String> {
 /// Extract and cache the primary icon of a Windows executable as a `data:image/png;base64,...` URL.
 #[cfg(target_os = "windows")]
 pub fn extract_icon_data_url(exe_path: &str) -> Option<String> {
+    use std::sync::OnceLock;
     use windows_sys::Win32::UI::Shell::{
         ExtractIconExW, SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
     };

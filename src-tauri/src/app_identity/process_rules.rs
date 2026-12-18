@@ -159,13 +159,17 @@ fn is_generic_intermediate_subdir(name: &str) -> bool {
 }
 
 fn normalize_dir_components(exe_path: &str) -> Option<Vec<String>> {
-    let norm = exe_path.trim().replace('/', "\\");
-    let parent = Path::new(&norm).parent()?;
-    let comps: Vec<String> = parent
-        .to_string_lossy()
-        .split('\\')
+    let parts: Vec<&str> = exe_path
+        .trim()
+        .split(|c| c == '/' || c == '\\')
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .collect();
+    if parts.len() <= 1 {
+        return None;
+    }
+    let comps: Vec<String> = parts[..parts.len() - 1]
+        .iter()
         .map(|s| s.to_ascii_lowercase())
         .collect();
     if comps.is_empty() {

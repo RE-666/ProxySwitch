@@ -25,6 +25,7 @@ unsafe fn query_ver_string(block: *const c_void, sub_block: &str) -> Option<Stri
 
 #[cfg(target_os = "windows")]
 pub fn read_pe_version_strings(exe_path: &str) -> (Option<String>, Option<String>) {
+    use std::sync::OnceLock;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
     };

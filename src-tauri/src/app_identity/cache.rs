@@ -1,11 +1,10 @@
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-use std::sync::Mutex;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use super::*;
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 use super::normalize_app_key;
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 #[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
