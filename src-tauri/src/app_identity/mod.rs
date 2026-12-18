@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
+#[cfg(target_os = "windows")]
 use std::ffi::c_void;
 use std::path::Path;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 use std::sync::{Mutex, OnceLock};
 
 use base64::Engine;
@@ -82,6 +84,7 @@ mod process_tree;
 
 pub use brand::extract_install_dir_name;
 use brand::{is_generic_core_name, resolve_software_identity};
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 use cache::FileCache;
 pub use icon::extract_icon_data_url;
 use metadata::{find_window_title_for_pid, read_pe_version_strings};
@@ -102,6 +105,7 @@ fn path_keys_take_precedence_over_identical_names() {
     assert!(identities_match("name:client", " CLIENT ", &id));
     assert!(!identities_match("d:/two/gui.exe", "Client", &id));
 }
+#[cfg(target_os = "windows")]
 fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }

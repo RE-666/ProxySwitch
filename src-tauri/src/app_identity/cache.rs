@@ -1,14 +1,24 @@
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+use std::sync::Mutex;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 use super::*;
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+use super::normalize_app_key;
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime};
 
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
 struct Entry<T> {
     stamp: Option<(SystemTime, u64)>,
     value: T,
     retry_after: Option<Instant>,
 }
 
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
 pub(super) struct FileCache<T>(Mutex<HashMap<String, Entry<T>>>);
 
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
 impl<T: Clone> FileCache<T> {
     pub(super) fn new() -> Self {
         Self(Mutex::new(HashMap::new()))

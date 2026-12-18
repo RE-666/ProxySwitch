@@ -1,14 +1,19 @@
 use std::collections::HashSet;
+#[cfg(target_os = "windows")]
 use std::io::ErrorKind;
 
+#[cfg(target_os = "windows")]
 use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
+#[cfg(target_os = "windows")]
 use winreg::RegKey;
 
 use crate::models::{EnvProxyState, ProxyMode, SystemProxyState};
 use crate::proxy_win::parse_proxy_server;
 
+#[cfg(target_os = "windows")]
 const ENV_KEY_PATH: &str = "Environment";
 
+#[cfg(target_os = "windows")]
 const MANAGED_UPPER_KEYS: [&str; 4] = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -174,12 +179,14 @@ pub fn is_env_in_sync(current: &EnvProxyState, desired: &DesiredEnvProxy) -> boo
         && !current.has_lowercase_duplicates
 }
 
+#[cfg(target_os = "windows")]
 fn is_managed_env_name(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
     MANAGED_UPPER_KEYS.contains(&upper.as_str())
 }
 
 /// Notify Windows top-level windows that user environment variables changed.
+#[cfg(target_os = "windows")]
 fn notify_environment_changed() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
@@ -200,6 +207,7 @@ fn notify_environment_changed() {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn delete_reg_value_ignore_missing(key: &RegKey, name: &str) -> Result<bool, String> {
     match key.delete_value(name) {
         Ok(()) => Ok(true),
@@ -208,6 +216,7 @@ fn delete_reg_value_ignore_missing(key: &RegKey, name: &str) -> Result<bool, Str
     }
 }
 
+#[cfg(target_os = "windows")]
 fn open_env_key_write() -> Result<RegKey, String> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     match hkcu.open_subkey_with_flags(ENV_KEY_PATH, KEY_READ | KEY_WRITE) {
@@ -223,6 +232,7 @@ fn open_env_key_write() -> Result<RegKey, String> {
 }
 
 /// Read current proxy variables from HKCU\Environment and compare against `sys`.
+#[cfg(target_os = "windows")]
 pub fn read_env_proxy(sys: &SystemProxyState) -> Result<EnvProxyState, String> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let mut state = EnvProxyState::default();
@@ -293,6 +303,7 @@ pub fn read_env_proxy(sys: &SystemProxyState) -> Result<EnvProxyState, String> {
 /// Synchronize HKCU\Environment (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) with `sys`,
 /// cleaning up any stale ALL_PROXY or non-uppercase duplicates.
 /// Returns `(latest_env_state, changed)`.
+#[cfg(target_os = "windows")]
 pub fn sync_env_with_system(sys: &SystemProxyState) -> Result<(EnvProxyState, bool), String> {
     let current = read_env_proxy(sys)?;
     if current.in_sync {
@@ -352,6 +363,7 @@ pub fn sync_env_with_system(sys: &SystemProxyState) -> Result<(EnvProxyState, bo
 
 /// Remove all proxy-related variables (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY,
 /// regardless of casing) from HKCU\Environment.
+#[cfg(target_os = "windows")]
 pub fn clear_proxy_env(sys: &SystemProxyState) -> Result<(EnvProxyState, bool), String> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let key = match hkcu.open_subkey_with_flags(ENV_KEY_PATH, KEY_READ | KEY_WRITE) {
@@ -381,6 +393,218 @@ pub fn clear_proxy_env(sys: &SystemProxyState) -> Result<(EnvProxyState, bool), 
     }
 
     Ok((read_env_proxy(sys)?, changed))
+}
+
+#[cfg(not(target_os = "windows"))]
+mod posix_env {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    const SOURCE_BEGIN: &str = "# >>> ProxySwitch >>>";
+    const SOURCE_END: &str = "# <<< ProxySwitch <<<";
+
+    fn proxy_env_path() -> Result<PathBuf, String> {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .ok_or_else(|| "无法获取用户 HOME 目录".to_string())?;
+        Ok(base.join("proxyswitch").join("proxy.env"))
+    }
+
+    fn shell_single_quote(s: &str) -> String {
+        format!("'{}'", s.replace('\'', "'\"'\"'"))
+    }
+
+    fn ensure_rc_source_hook() {
+        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+            return;
+        };
+        let snippet = format!(
+            "{}\n[ -f \"$HOME/.config/proxyswitch/proxy.env\" ] && . \"$HOME/.config/proxyswitch/proxy.env\"\n{}\n",
+            SOURCE_BEGIN, SOURCE_END
+        );
+        let candidates = [
+            home.join(".zshrc"),
+            home.join(".bash_profile"),
+            home.join(".bashrc"),
+            home.join(".profile"),
+        ];
+        let mut hooked_any = false;
+        for rc in &candidates {
+            if !rc.is_file() {
+                continue;
+            }
+            hooked_any = true;
+            if let Ok(content) = fs::read_to_string(rc) {
+                if !content.contains(SOURCE_BEGIN) {
+                    let prefix = if content.is_empty() || content.ends_with('\n') {
+                        ""
+                    } else {
+                        "\n"
+                    };
+                    let _ = fs::write(rc, format!("{}{}{}", content, prefix, snippet));
+                }
+            }
+        }
+        if !hooked_any {
+            let default_rc = if cfg!(target_os = "macos") {
+                home.join(".zshrc")
+            } else {
+                home.join(".bashrc")
+            };
+            let _ = fs::write(default_rc, snippet);
+        }
+    }
+
+    fn render_env_file(desired: &DesiredEnvProxy) -> String {
+        let mut lines = vec![
+            "# Managed by ProxySwitch. Do not edit manually.".to_string(),
+            "unset ALL_PROXY all_proxy".to_string(),
+        ];
+        if let Some(ref v) = desired.http_proxy {
+            let q = shell_single_quote(v);
+            lines.push(format!("export HTTP_PROXY={}", q));
+            lines.push(format!("export http_proxy={}", q));
+        } else {
+            lines.push("unset HTTP_PROXY http_proxy".to_string());
+        }
+        if let Some(ref v) = desired.https_proxy {
+            let q = shell_single_quote(v);
+            lines.push(format!("export HTTPS_PROXY={}", q));
+            lines.push(format!("export https_proxy={}", q));
+        } else {
+            lines.push("unset HTTPS_PROXY https_proxy".to_string());
+        }
+        if let Some(ref v) = desired.no_proxy {
+            let q = shell_single_quote(v);
+            lines.push(format!("export NO_PROXY={}", q));
+            lines.push(format!("export no_proxy={}", q));
+        } else {
+            lines.push("unset NO_PROXY no_proxy".to_string());
+        }
+        lines.push(String::new());
+        lines.join("\n")
+    }
+
+    #[cfg(target_os = "macos")]
+    fn sync_launchctl(desired: &DesiredEnvProxy) {
+        use std::process::Command;
+        let _ = Command::new("launchctl")
+            .args(["unsetenv", "ALL_PROXY"])
+            .output();
+        for (key, val_opt) in [
+            ("HTTP_PROXY", &desired.http_proxy),
+            ("HTTPS_PROXY", &desired.https_proxy),
+            ("NO_PROXY", &desired.no_proxy),
+        ] {
+            match val_opt {
+                Some(v) => {
+                    let _ = Command::new("launchctl")
+                        .args(["setenv", key, v])
+                        .output();
+                }
+                None => {
+                    let _ = Command::new("launchctl")
+                        .args(["unsetenv", key])
+                        .output();
+                }
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn sync_launchctl(_desired: &DesiredEnvProxy) {}
+
+    fn parse_env_value(raw: &str) -> String {
+        raw.trim().trim_matches('\'').trim_matches('"').to_string()
+    }
+
+    pub fn read_env_proxy(sys: &SystemProxyState) -> Result<EnvProxyState, String> {
+        let mut state = EnvProxyState::default();
+        let path = proxy_env_path()?;
+        if let Ok(content) = fs::read_to_string(&path) {
+            for line in content.lines() {
+                let trimmed = line.trim();
+                let Some(rest) = trimmed.strip_prefix("export ") else {
+                    continue;
+                };
+                let Some((k, v)) = rest.split_once('=') else {
+                    continue;
+                };
+                let val = parse_env_value(v);
+                if val.is_empty() {
+                    continue;
+                }
+                match k.trim() {
+                    "HTTP_PROXY" => state.http_proxy = Some(val),
+                    "HTTPS_PROXY" => state.https_proxy = Some(val),
+                    "ALL_PROXY" => state.all_proxy = Some(val),
+                    "NO_PROXY" => state.no_proxy = Some(val),
+                    _ => {}
+                }
+            }
+        }
+        state.has_any_proxy_var = state.http_proxy.is_some()
+            || state.https_proxy.is_some()
+            || state.all_proxy.is_some()
+            || state.no_proxy.is_some();
+        let desired = desired_env_from_system(sys);
+        state.in_sync = is_env_in_sync(&state, &desired);
+        Ok(state)
+    }
+
+    pub fn sync_env_with_system(sys: &SystemProxyState) -> Result<(EnvProxyState, bool), String> {
+        let current = read_env_proxy(sys)?;
+        if current.in_sync {
+            return Ok((current, false));
+        }
+        let desired = desired_env_from_system(sys);
+        let path = proxy_env_path()?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建环境变量配置目录失败: {}", e))?;
+        }
+        let rendered = render_env_file(&desired);
+        let prev = fs::read_to_string(&path).ok();
+        let changed = prev.as_deref() != Some(rendered.as_str());
+        if changed {
+            fs::write(&path, rendered).map_err(|e| format!("写入 {} 失败: {}", path.display(), e))?;
+        }
+        ensure_rc_source_hook();
+        sync_launchctl(&desired);
+        Ok((read_env_proxy(sys)?, changed))
+    }
+
+    pub fn clear_proxy_env(sys: &SystemProxyState) -> Result<(EnvProxyState, bool), String> {
+        let path = proxy_env_path()?;
+        let empty = DesiredEnvProxy::default();
+        let rendered = render_env_file(&empty);
+        let prev = fs::read_to_string(&path).ok();
+        let changed = prev.as_deref() != Some(rendered.as_str());
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if changed {
+            fs::write(&path, rendered).map_err(|e| format!("清空 {} 失败: {}", path.display(), e))?;
+        }
+        sync_launchctl(&empty);
+        Ok((read_env_proxy(sys)?, changed))
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn read_env_proxy(sys: &SystemProxyState) -> Result<EnvProxyState, String> {
+    posix_env::read_env_proxy(sys)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn sync_env_with_system(sys: &SystemProxyState) -> Result<(EnvProxyState, bool), String> {
+    posix_env::sync_env_with_system(sys)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn clear_proxy_env(sys: &SystemProxyState) -> Result<(EnvProxyState, bool), String> {
+    posix_env::clear_proxy_env(sys)
 }
 
 #[cfg(test)]

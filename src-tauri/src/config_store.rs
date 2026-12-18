@@ -124,8 +124,37 @@ fn ensure_builtin_direct(profiles: &mut Vec<ProxyProfile>) {
     }
 }
 
+fn migrate_legacy_config_if_needed(path: &Path) {
+    if path.exists() {
+        return;
+    }
+    let Some(legacy_path) = path
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|base| base.join("com.proxyswitch.app").join("config.json"))
+    else {
+        return;
+    };
+    if !legacy_path.is_file() {
+        return;
+    }
+    let Ok(raw) = fs::read_to_string(&legacy_path) else {
+        return;
+    };
+    if serde_json::from_str::<AppConfig>(&raw).is_err() {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        if fs::create_dir_all(parent).is_err() {
+            return;
+        }
+    }
+    let _ = fs::copy(&legacy_path, path);
+}
+
 /// Load config from disk, or initialize defaults (and auto-capture active system proxy if unmatched).
 pub fn load_or_init_config(path: &Path, current_sys: &SystemProxyState) -> AppConfig {
+    migrate_legacy_config_if_needed(path);
     if path.exists() {
         if let Ok(raw) = fs::read_to_string(path) {
             if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&raw) {
@@ -331,5 +360,49 @@ mod tests {
         let (added2, updated2) = merge_imported_json(&mut cfg, &json).unwrap();
         assert_eq!(added2, 0);
         assert_eq!(updated2, 1);
+    }
+
+    #[test]
+    fn migrates_legacy_config_dir_when_new_path_missing() {
+        let base = std::env::temp_dir().join(format!("proxyswitch_mig_{}", Uuid::new_v4()));
+        let legacy_dir = base.join("com.proxyswitch.app");
+        let new_dir = base.join("com.proxyswitch.desktop");
+        let legacy_path = legacy_dir.join("config.json");
+        let new_path = new_dir.join("config.json");
+
+        let mut legacy_cfg = AppConfig {
+            version: 1,
+            last_applied_profile_id: Some("custom-1".to_string()),
+            profiles: default_profiles(),
+            settings: AppSettings::default(),
+        };
+        legacy_cfg.profiles.push(ProxyProfile {
+            id: "custom-1".to_string(),
+            name: "Legacy VPN".to_string(),
+            description: String::new(),
+            color: "#0ea5e9".to_string(),
+            mode: ProxyMode::Pac,
+            manual: None,
+            pac: Some(PacProxyConfig {
+                url: "http://127.0.0.1:8080/proxy.pac".to_string(),
+            }),
+            builtin_direct: false,
+            app_identity: None,
+        });
+        save_config(&legacy_path, &legacy_cfg).unwrap();
+
+        let sys = SystemProxyState {
+            proxy_enable: false,
+            proxy_server: String::new(),
+            proxy_override: String::new(),
+            auto_config_url: String::new(),
+            effective_mode: ProxyMode::Direct,
+        };
+        let loaded = load_or_init_config(&new_path, &sys);
+        assert!(new_path.is_file());
+        assert!(legacy_path.is_file());
+        assert!(loaded.profiles.iter().any(|p| p.id == "custom-1"));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

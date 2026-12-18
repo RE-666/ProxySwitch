@@ -15,6 +15,7 @@ pub fn rgba_to_png_data_url(width: u32, height: u32, rgba: &[u8]) -> Option<Stri
     Some(format!("data:image/png;base64,{}", encoded))
 }
 
+#[cfg(target_os = "windows")]
 unsafe fn extract_hicon_to_data_url(hicon: *mut c_void) -> Option<String> {
     use windows_sys::Win32::Graphics::Gdi::{
         CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC,
@@ -173,6 +174,7 @@ unsafe fn extract_hicon_to_data_url(hicon: *mut c_void) -> Option<String> {
 }
 
 /// Extract and cache the primary icon of a Windows executable as a `data:image/png;base64,...` URL.
+#[cfg(target_os = "windows")]
 pub fn extract_icon_data_url(exe_path: &str) -> Option<String> {
     use windows_sys::Win32::UI::Shell::{
         ExtractIconExW, SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
@@ -227,6 +229,11 @@ pub fn extract_icon_data_url(exe_path: &str) -> Option<String> {
         },
         Option::is_some,
     )
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn extract_icon_data_url(_exe_path: &str) -> Option<String> {
+    None
 }
 #[cfg(test)]
 mod tests {

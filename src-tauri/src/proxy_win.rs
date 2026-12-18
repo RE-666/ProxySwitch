@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
+#[cfg(target_os = "windows")]
 use std::io::ErrorKind;
 
+#[cfg(target_os = "windows")]
 use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
+#[cfg(target_os = "windows")]
 use winreg::RegKey;
 
 use crate::app_identity::identities_match;
@@ -10,6 +13,7 @@ use crate::models::{
     SystemProxyState,
 };
 
+#[cfg(target_os = "windows")]
 const INTERNET_SETTINGS_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
 
 /// Strip whitespace, accidental URL scheme prefixes, and trailing slashes from a proxy host.
@@ -410,6 +414,7 @@ pub fn profile_from_system_state(
 }
 
 /// Read current Windows proxy settings from HKCU Internet Settings.
+#[cfg(target_os = "windows")]
 pub fn read_system_proxy() -> Result<SystemProxyState, String> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let key = hkcu
@@ -440,6 +445,7 @@ pub fn read_system_proxy() -> Result<SystemProxyState, String> {
 }
 
 /// Notify Windows WinINet that proxy settings have changed so browsers pick it up immediately.
+#[cfg(target_os = "windows")]
 fn notify_system_proxy_changed() {
     use std::ptr::null_mut;
     use windows_sys::Win32::Networking::WinInet::{
@@ -452,6 +458,7 @@ fn notify_system_proxy_changed() {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn delete_reg_value_ignore_missing(key: &RegKey, name: &str) -> Result<(), String> {
     match key.delete_value(name) {
         Ok(()) => Ok(()),
@@ -461,6 +468,7 @@ fn delete_reg_value_ignore_missing(key: &RegKey, name: &str) -> Result<(), Strin
 }
 
 /// Apply a `ProxyProfile` to Windows HKCU Internet Settings and broadcast WinINet refresh.
+#[cfg(target_os = "windows")]
 pub fn apply_profile_to_system(profile: &ProxyProfile) -> Result<SystemProxyState, String> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let key = hkcu
@@ -507,6 +515,726 @@ pub fn apply_profile_to_system(profile: &ProxyProfile) -> Result<SystemProxyStat
 
     notify_system_proxy_changed();
     read_system_proxy()
+}
+
+#[cfg(target_os = "macos")]
+mod macos_proxy {
+    use super::*;
+    use std::process::Command;
+
+    fn run_networksetup(args: &[&str]) -> Result<String, String> {
+        let out = Command::new("/usr/sbin/networksetup")
+            .args(args)
+            .output()
+            .map_err(|e| format!("执行 networksetup 失败: {}", e))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if err.is_empty() {
+                format!("networksetup {:?} 失败", args)
+            } else {
+                err
+            });
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    }
+
+    fn list_enabled_services() -> Vec<String> {
+        let Ok(out) = run_networksetup(&["-listallnetworkservices"]) else {
+            return Vec::new();
+        };
+        out.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with("An asterisk") && !l.starts_with('*'))
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    fn service_has_ip(service: &str) -> bool {
+        let Ok(info) = run_networksetup(&["-getinfo", service]) else {
+            return false;
+        };
+        info.lines().any(|line| {
+            let lower = line.trim().to_ascii_lowercase();
+            lower.starts_with("ip address:")
+                && !lower.ends_with("none")
+                && !lower.trim_end().ends_with(':')
+        })
+    }
+
+    fn target_services() -> Vec<String> {
+        let all = list_enabled_services();
+        let active: Vec<String> = all.iter().filter(|s| service_has_ip(s)).cloned().collect();
+        if !active.is_empty() {
+            return active;
+        }
+        let preferred: Vec<String> = all
+            .iter()
+            .filter(|s| {
+                let l = s.to_ascii_lowercase();
+                l.contains("wi-fi") || l.contains("ethernet") || l.contains("usb")
+            })
+            .cloned()
+            .collect();
+        if !preferred.is_empty() {
+            preferred
+        } else {
+            all
+        }
+    }
+
+    fn parse_kv(raw: &str) -> BTreeMap<String, String> {
+        let mut map = BTreeMap::new();
+        for line in raw.lines() {
+            if let Some((k, v)) = line.split_once(':') {
+                map.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+            }
+        }
+        map
+    }
+
+    fn parse_endpoint(raw: &str) -> Option<(String, u16)> {
+        let kv = parse_kv(raw);
+        let enabled = kv
+            .get("enabled")
+            .is_some_and(|v| v.eq_ignore_ascii_case("yes"));
+        if !enabled {
+            return None;
+        }
+        let host = kv.get("server")?.trim().to_string();
+        let port = kv.get("port")?.trim().parse::<u16>().ok()?;
+        if host.is_empty() || port == 0 {
+            return None;
+        }
+        Some((host, port))
+    }
+
+    pub fn read_system_proxy() -> Result<SystemProxyState, String> {
+        let services = target_services();
+        let Some(svc) = services.first() else {
+            return Ok(SystemProxyState {
+                proxy_enable: false,
+                proxy_server: String::new(),
+                proxy_override: String::new(),
+                auto_config_url: String::new(),
+                effective_mode: ProxyMode::Direct,
+            });
+        };
+
+        let pac_raw = run_networksetup(&["-getautoproxyurl", svc]).unwrap_or_default();
+        let pac_kv = parse_kv(&pac_raw);
+        let pac_enabled = pac_kv
+            .get("enabled")
+            .is_some_and(|v| v.eq_ignore_ascii_case("yes"));
+        let auto_config_url = if pac_enabled {
+            pac_kv
+                .get("url")
+                .map(|s| s.trim().to_string())
+                .filter(|s| s != "(null)")
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+
+        let bypass_raw = run_networksetup(&["-getproxybypassdomains", svc]).unwrap_or_default();
+        let bypass_items: Vec<String> = bypass_raw
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with("There aren't any"))
+            .map(ToString::to_string)
+            .collect();
+        let proxy_override = bypass_items.join(";");
+
+        if !auto_config_url.is_empty() {
+            return Ok(SystemProxyState {
+                proxy_enable: false,
+                proxy_server: String::new(),
+                proxy_override,
+                auto_config_url,
+                effective_mode: ProxyMode::Pac,
+            });
+        }
+
+        let http = run_networksetup(&["-getwebproxy", svc])
+            .ok()
+            .and_then(|s| parse_endpoint(&s));
+        let https = run_networksetup(&["-getsecurewebproxy", svc])
+            .ok()
+            .and_then(|s| parse_endpoint(&s));
+        let socks = run_networksetup(&["-getsocksfirewallproxy", svc])
+            .ok()
+            .and_then(|s| parse_endpoint(&s));
+
+        let proxy_server = match (&http, &https, &socks) {
+            (Some(a), Some(b), Some(c)) if a == b && b == c => format!("{}:{}", a.0, a.1),
+            (Some(a), Some(b), None) if a == b => format!("{}:{}", a.0, a.1),
+            (Some(a), None, None) => format!("{}:{}", a.0, a.1),
+            _ => {
+                let mut parts = Vec::new();
+                if let Some((h, p)) = &http {
+                    parts.push(format!("http={}:{}", h, p));
+                }
+                if let Some((h, p)) = &https {
+                    parts.push(format!("https={}:{}", h, p));
+                }
+                if let Some((h, p)) = &socks {
+                    parts.push(format!("socks={}:{}", h, p));
+                }
+                parts.join(";")
+            }
+        };
+
+        let proxy_enable = !proxy_server.is_empty();
+        Ok(SystemProxyState {
+            proxy_enable,
+            proxy_server,
+            proxy_override,
+            auto_config_url: String::new(),
+            effective_mode: if proxy_enable {
+                ProxyMode::Manual
+            } else {
+                ProxyMode::Direct
+            },
+        })
+    }
+
+    pub fn apply_profile_to_system(profile: &ProxyProfile) -> Result<SystemProxyState, String> {
+        let services = target_services();
+        if services.is_empty() {
+            return Err("未找到可用的 macOS 网络服务".to_string());
+        }
+
+        for svc in &services {
+            match profile.mode {
+                ProxyMode::Direct => {
+                    let _ = run_networksetup(&["-setwebproxystate", svc, "off"]);
+                    let _ = run_networksetup(&["-setsecurewebproxystate", svc, "off"]);
+                    let _ = run_networksetup(&["-setsocksfirewallproxystate", svc, "off"]);
+                    let _ = run_networksetup(&["-setautoproxystate", svc, "off"]);
+                }
+                ProxyMode::Pac => {
+                    let pac = profile
+                        .pac
+                        .as_ref()
+                        .ok_or_else(|| "PAC 配置缺少脚本地址".to_string())?;
+                    let url = pac.url.trim();
+                    if url.is_empty() {
+                        return Err("PAC 脚本地址不能为空".to_string());
+                    }
+                    let _ = run_networksetup(&["-setwebproxystate", svc, "off"]);
+                    let _ = run_networksetup(&["-setsecurewebproxystate", svc, "off"]);
+                    let _ = run_networksetup(&["-setsocksfirewallproxystate", svc, "off"]);
+                    run_networksetup(&["-setautoproxyurl", svc, url])?;
+                    run_networksetup(&["-setautoproxystate", svc, "on"])?;
+                }
+                ProxyMode::Manual => {
+                    let cfg = profile
+                        .manual
+                        .as_ref()
+                        .ok_or_else(|| "手动代理配置缺少详细参数".to_string())?;
+                    let _ = format_proxy_server(cfg)?;
+                    let _ = run_networksetup(&["-setautoproxystate", svc, "off"]);
+
+                    if !cfg.per_protocol {
+                        let host = sanitize_host(&cfg.host);
+                        let port = cfg.port.to_string();
+                        run_networksetup(&["-setwebproxy", svc, &host, &port])?;
+                        run_networksetup(&["-setsecurewebproxy", svc, &host, &port])?;
+                        run_networksetup(&["-setsocksfirewallproxy", svc, &host, &port])?;
+                    } else {
+                        let http_h = sanitize_host(&cfg.http_host);
+                        if !http_h.is_empty() && cfg.http_port.is_some_and(|p| p > 0) {
+                            let p = cfg.http_port.unwrap().to_string();
+                            run_networksetup(&["-setwebproxy", svc, &http_h, &p])?;
+                        } else {
+                            let _ = run_networksetup(&["-setwebproxystate", svc, "off"]);
+                        }
+                        let https_h = sanitize_host(&cfg.https_host);
+                        if !https_h.is_empty() && cfg.https_port.is_some_and(|p| p > 0) {
+                            let p = cfg.https_port.unwrap().to_string();
+                            run_networksetup(&["-setsecurewebproxy", svc, &https_h, &p])?;
+                        } else {
+                            let _ = run_networksetup(&["-setsecurewebproxystate", svc, "off"]);
+                        }
+                        let socks_h = sanitize_host(&cfg.socks_host);
+                        if !socks_h.is_empty() && cfg.socks_port.is_some_and(|p| p > 0) {
+                            let p = cfg.socks_port.unwrap().to_string();
+                            run_networksetup(&["-setsocksfirewallproxy", svc, &socks_h, &p])?;
+                        } else {
+                            let _ = run_networksetup(&["-setsocksfirewallproxystate", svc, "off"]);
+                        }
+                    }
+
+                    let mut domains: Vec<String> = cfg
+                        .bypass_list
+                        .split(|c| c == ';' || c == ',' || c == '\n' || c == '\r')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("<local>"))
+                        .map(ToString::to_string)
+                        .collect();
+                    if cfg.bypass_local {
+                        for d in ["localhost", "127.0.0.1", "*.local"] {
+                            if !domains.iter().any(|x| x.eq_ignore_ascii_case(d)) {
+                                domains.push(d.to_string());
+                            }
+                        }
+                    }
+                    if domains.is_empty() {
+                        let _ = run_networksetup(&["-setproxybypassdomains", svc, "Empty"]);
+                    } else {
+                        let mut args = vec!["-setproxybypassdomains", svc];
+                        let refs: Vec<&str> = domains.iter().map(String::as_str).collect();
+                        args.extend(refs);
+                        let _ = run_networksetup(&args);
+                    }
+                }
+            }
+        }
+
+        read_system_proxy()
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn read_system_proxy() -> Result<SystemProxyState, String> {
+    macos_proxy::read_system_proxy()
+}
+
+#[cfg(target_os = "macos")]
+pub fn apply_profile_to_system(profile: &ProxyProfile) -> Result<SystemProxyState, String> {
+    macos_proxy::apply_profile_to_system(profile)
+}
+
+#[cfg(target_os = "linux")]
+mod linux_proxy {
+    use super::*;
+    use std::process::Command;
+
+    enum Backend {
+        Gnome,
+        Kde(&'static str, &'static str),
+        None,
+    }
+
+    fn cmd_exists(bin: &str) -> bool {
+        Command::new("which")
+            .arg(bin)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+
+    fn detect_backend() -> Backend {
+        if cmd_exists("gsettings") {
+            let ok = Command::new("gsettings")
+                .args(["list-schemas"])
+                .output()
+                .is_ok_and(|o| {
+                    o.status.success()
+                        && String::from_utf8_lossy(&o.stdout)
+                            .lines()
+                            .any(|l| l.trim() == "org.gnome.system.proxy")
+                });
+            if ok {
+                return Backend::Gnome;
+            }
+        }
+        if cmd_exists("kwriteconfig6") && cmd_exists("kreadconfig6") {
+            return Backend::Kde("kreadconfig6", "kwriteconfig6");
+        }
+        if cmd_exists("kwriteconfig5") && cmd_exists("kreadconfig5") {
+            return Backend::Kde("kreadconfig5", "kwriteconfig5");
+        }
+        Backend::None
+    }
+
+    fn gsettings_get(schema: &str, key: &str) -> String {
+        Command::new("gsettings")
+            .args(["get", schema, key])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .trim()
+                    .trim_matches('\'')
+                    .to_string()
+            })
+            .unwrap_or_default()
+    }
+
+    fn gsettings_set(schema: &str, key: &str, value: &str) -> Result<(), String> {
+        let out = Command::new("gsettings")
+            .args(["set", schema, key, value])
+            .output()
+            .map_err(|e| format!("执行 gsettings 失败: {}", e))?;
+        if !out.status.success() {
+            return Err(format!(
+                "gsettings set {} {} 失败: {}",
+                schema,
+                key,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        Ok(())
+    }
+
+    fn parse_gsettings_ignore_hosts(raw: &str) -> String {
+        let trimmed = raw.trim();
+        let inner = trimmed
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .unwrap_or(trimmed);
+        inner
+            .split(',')
+            .map(|s| s.trim().trim_matches('\'').trim_matches('"'))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(";")
+    }
+
+    fn format_gsettings_ignore_hosts(bypass_list: &str, bypass_local: bool) -> String {
+        let mut items: Vec<String> = bypass_list
+            .split(|c| c == ';' || c == ',' || c == '\n' || c == '\r')
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("<local>"))
+            .map(|s| format!("'{}'", s.replace('\'', "")))
+            .collect();
+        if bypass_local {
+            for d in ["'localhost'", "'127.0.0.0/8'", "'::1'"] {
+                if !items.iter().any(|x| x == d) {
+                    items.push(d.to_string());
+                }
+            }
+        }
+        format!("[{}]", items.join(", "))
+    }
+
+    fn kread(bin: &str, key: &str) -> String {
+        Command::new(bin)
+            .args(["--file", "kioslaverc", "--group", "Proxy Settings", "--key", key])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    }
+
+    fn kwrite(bin: &str, key: &str, val: &str) -> Result<(), String> {
+        let out = Command::new(bin)
+            .args([
+                "--file",
+                "kioslaverc",
+                "--group",
+                "Proxy Settings",
+                "--key",
+                key,
+                val,
+            ])
+            .output()
+            .map_err(|e| format!("执行 {} 失败: {}", bin, e))?;
+        if !out.status.success() {
+            return Err(format!(
+                "{} 写入 {} 失败: {}",
+                bin,
+                key,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        Ok(())
+    }
+
+    fn strip_scheme_host_port(raw: &str) -> Option<(String, u16)> {
+        let cleaned = sanitize_host(raw);
+        let (h, p_str) = cleaned.rsplit_once(':')?;
+        let port = p_str.trim().parse::<u16>().ok()?;
+        let host = h.trim();
+        if host.is_empty() || port == 0 {
+            return None;
+        }
+        Some((host.to_string(), port))
+    }
+
+    pub fn read_system_proxy() -> Result<SystemProxyState, String> {
+        match detect_backend() {
+            Backend::Gnome => {
+                let mode = gsettings_get("org.gnome.system.proxy", "mode");
+                let proxy_override = parse_gsettings_ignore_hosts(&gsettings_get(
+                    "org.gnome.system.proxy",
+                    "ignore-hosts",
+                ));
+                if mode == "auto" {
+                    let url = gsettings_get("org.gnome.system.proxy", "autoconfig-url");
+                    if !url.is_empty() {
+                        return Ok(SystemProxyState {
+                            proxy_enable: false,
+                            proxy_server: String::new(),
+                            proxy_override,
+                            auto_config_url: url,
+                            effective_mode: ProxyMode::Pac,
+                        });
+                    }
+                }
+                if mode == "manual" {
+                    let read_proto = |sub: &str| -> Option<(String, u16)> {
+                        let schema = format!("org.gnome.system.proxy.{}", sub);
+                        let host = gsettings_get(&schema, "host");
+                        let port = gsettings_get(&schema, "port").parse::<u16>().unwrap_or(0);
+                        if host.is_empty() || port == 0 {
+                            None
+                        } else {
+                            Some((host, port))
+                        }
+                    };
+                    let http = read_proto("http");
+                    let https = read_proto("https");
+                    let socks = read_proto("socks");
+                    let proxy_server = match (&http, &https, &socks) {
+                        (Some(a), Some(b), Some(c)) if a == b && b == c => {
+                            format!("{}:{}", a.0, a.1)
+                        }
+                        (Some(a), Some(b), None) if a == b => format!("{}:{}", a.0, a.1),
+                        (Some(a), None, None) => format!("{}:{}", a.0, a.1),
+                        _ => {
+                            let mut parts = Vec::new();
+                            if let Some((h, p)) = &http {
+                                parts.push(format!("http={}:{}", h, p));
+                            }
+                            if let Some((h, p)) = &https {
+                                parts.push(format!("https={}:{}", h, p));
+                            }
+                            if let Some((h, p)) = &socks {
+                                parts.push(format!("socks={}:{}", h, p));
+                            }
+                            parts.join(";")
+                        }
+                    };
+                    let proxy_enable = !proxy_server.is_empty();
+                    return Ok(SystemProxyState {
+                        proxy_enable,
+                        proxy_server,
+                        proxy_override,
+                        auto_config_url: String::new(),
+                        effective_mode: if proxy_enable {
+                            ProxyMode::Manual
+                        } else {
+                            ProxyMode::Direct
+                        },
+                    });
+                }
+                Ok(SystemProxyState {
+                    proxy_enable: false,
+                    proxy_server: String::new(),
+                    proxy_override,
+                    auto_config_url: String::new(),
+                    effective_mode: ProxyMode::Direct,
+                })
+            }
+            Backend::Kde(kread_bin, _) => {
+                let ptype = kread(kread_bin, "ProxyType");
+                let proxy_override = kread(kread_bin, "NoProxyFor").replace(',', ";");
+                if ptype == "2" {
+                    let url = kread(kread_bin, "Proxy Config Script");
+                    if !url.is_empty() {
+                        return Ok(SystemProxyState {
+                            proxy_enable: false,
+                            proxy_server: String::new(),
+                            proxy_override,
+                            auto_config_url: url,
+                            effective_mode: ProxyMode::Pac,
+                        });
+                    }
+                }
+                if ptype == "1" {
+                    let http = strip_scheme_host_port(&kread(kread_bin, "httpProxy"));
+                    let https = strip_scheme_host_port(&kread(kread_bin, "httpsProxy"));
+                    let socks = strip_scheme_host_port(&kread(kread_bin, "socksProxy"));
+                    let proxy_server = match (&http, &https, &socks) {
+                        (Some(a), Some(b), Some(c)) if a == b && b == c => {
+                            format!("{}:{}", a.0, a.1)
+                        }
+                        (Some(a), Some(b), None) if a == b => format!("{}:{}", a.0, a.1),
+                        _ => {
+                            let mut parts = Vec::new();
+                            if let Some((h, p)) = &http {
+                                parts.push(format!("http={}:{}", h, p));
+                            }
+                            if let Some((h, p)) = &https {
+                                parts.push(format!("https={}:{}", h, p));
+                            }
+                            if let Some((h, p)) = &socks {
+                                parts.push(format!("socks={}:{}", h, p));
+                            }
+                            parts.join(";")
+                        }
+                    };
+                    let proxy_enable = !proxy_server.is_empty();
+                    return Ok(SystemProxyState {
+                        proxy_enable,
+                        proxy_server,
+                        proxy_override,
+                        auto_config_url: String::new(),
+                        effective_mode: if proxy_enable {
+                            ProxyMode::Manual
+                        } else {
+                            ProxyMode::Direct
+                        },
+                    });
+                }
+                Ok(SystemProxyState {
+                    proxy_enable: false,
+                    proxy_server: String::new(),
+                    proxy_override,
+                    auto_config_url: String::new(),
+                    effective_mode: ProxyMode::Direct,
+                })
+            }
+            Backend::None => Ok(SystemProxyState {
+                proxy_enable: false,
+                proxy_server: String::new(),
+                proxy_override: String::new(),
+                auto_config_url: String::new(),
+                effective_mode: ProxyMode::Direct,
+            }),
+        }
+    }
+
+    pub fn apply_profile_to_system(profile: &ProxyProfile) -> Result<SystemProxyState, String> {
+        match detect_backend() {
+            Backend::Gnome => {
+                match profile.mode {
+                    ProxyMode::Direct => {
+                        gsettings_set("org.gnome.system.proxy", "mode", "none")?;
+                    }
+                    ProxyMode::Pac => {
+                        let pac = profile
+                            .pac
+                            .as_ref()
+                            .ok_or_else(|| "PAC 配置缺少脚本地址".to_string())?;
+                        let url = pac.url.trim();
+                        if url.is_empty() {
+                            return Err("PAC 脚本地址不能为空".to_string());
+                        }
+                        gsettings_set("org.gnome.system.proxy", "autoconfig-url", url)?;
+                        gsettings_set("org.gnome.system.proxy", "mode", "auto")?;
+                    }
+                    ProxyMode::Manual => {
+                        let cfg = profile
+                            .manual
+                            .as_ref()
+                            .ok_or_else(|| "手动代理配置缺少详细参数".to_string())?;
+                        let _ = format_proxy_server(cfg)?;
+                        if !cfg.per_protocol {
+                            let host = sanitize_host(&cfg.host);
+                            let port = cfg.port.to_string();
+                            for sub in ["http", "https", "socks"] {
+                                let schema = format!("org.gnome.system.proxy.{}", sub);
+                                gsettings_set(&schema, "host", &host)?;
+                                gsettings_set(&schema, "port", &port)?;
+                            }
+                        } else {
+                            let set_or_clear = |sub: &str, h: &str, p: Option<u16>| -> Result<(), String> {
+                                let schema = format!("org.gnome.system.proxy.{}", sub);
+                                let clean = sanitize_host(h);
+                                if !clean.is_empty() && p.is_some_and(|v| v > 0) {
+                                    gsettings_set(&schema, "host", &clean)?;
+                                    gsettings_set(&schema, "port", &p.unwrap().to_string())?;
+                                } else {
+                                    gsettings_set(&schema, "host", "")?;
+                                    gsettings_set(&schema, "port", "0")?;
+                                }
+                                Ok(())
+                            };
+                            set_or_clear("http", &cfg.http_host, cfg.http_port)?;
+                            set_or_clear("https", &cfg.https_host, cfg.https_port)?;
+                            set_or_clear("socks", &cfg.socks_host, cfg.socks_port)?;
+                        }
+                        let ignore =
+                            format_gsettings_ignore_hosts(&cfg.bypass_list, cfg.bypass_local);
+                        let _ = gsettings_set("org.gnome.system.proxy", "ignore-hosts", &ignore);
+                        gsettings_set("org.gnome.system.proxy", "mode", "manual")?;
+                    }
+                }
+                read_system_proxy()
+            }
+            Backend::Kde(_, kwrite_bin) => {
+                match profile.mode {
+                    ProxyMode::Direct => {
+                        kwrite(kwrite_bin, "ProxyType", "0")?;
+                    }
+                    ProxyMode::Pac => {
+                        let pac = profile
+                            .pac
+                            .as_ref()
+                            .ok_or_else(|| "PAC 配置缺少脚本地址".to_string())?;
+                        let url = pac.url.trim();
+                        if url.is_empty() {
+                            return Err("PAC 脚本地址不能为空".to_string());
+                        }
+                        kwrite(kwrite_bin, "Proxy Config Script", url)?;
+                        kwrite(kwrite_bin, "ProxyType", "2")?;
+                    }
+                    ProxyMode::Manual => {
+                        let cfg = profile
+                            .manual
+                            .as_ref()
+                            .ok_or_else(|| "手动代理配置缺少详细参数".to_string())?;
+                        let _ = format_proxy_server(cfg)?;
+                        if !cfg.per_protocol {
+                            let host = sanitize_host(&cfg.host);
+                            let http_url = format!("http://{}:{}", host, cfg.port);
+                            let socks_url = format!("socks://{}:{}", host, cfg.port);
+                            kwrite(kwrite_bin, "httpProxy", &http_url)?;
+                            kwrite(kwrite_bin, "httpsProxy", &http_url)?;
+                            kwrite(kwrite_bin, "socksProxy", &socks_url)?;
+                        } else {
+                            let http_h = sanitize_host(&cfg.http_host);
+                            let http_url = if !http_h.is_empty() && cfg.http_port.is_some_and(|p| p > 0) {
+                                format!("http://{}:{}", http_h, cfg.http_port.unwrap())
+                            } else {
+                                String::new()
+                            };
+                            let https_h = sanitize_host(&cfg.https_host);
+                            let https_url = if !https_h.is_empty() && cfg.https_port.is_some_and(|p| p > 0) {
+                                format!("http://{}:{}", https_h, cfg.https_port.unwrap())
+                            } else {
+                                String::new()
+                            };
+                            let socks_h = sanitize_host(&cfg.socks_host);
+                            let socks_url = if !socks_h.is_empty() && cfg.socks_port.is_some_and(|p| p > 0) {
+                                format!("socks://{}:{}", socks_h, cfg.socks_port.unwrap())
+                            } else {
+                                String::new()
+                            };
+                            kwrite(kwrite_bin, "httpProxy", &http_url)?;
+                            kwrite(kwrite_bin, "httpsProxy", &https_url)?;
+                            kwrite(kwrite_bin, "socksProxy", &socks_url)?;
+                        }
+                        let no_proxy = format_proxy_override(&cfg.bypass_list, cfg.bypass_local)
+                            .replace(';', ",");
+                        let _ = kwrite(kwrite_bin, "NoProxyFor", &no_proxy);
+                        kwrite(kwrite_bin, "ProxyType", "1")?;
+                    }
+                }
+                read_system_proxy()
+            }
+            Backend::None => {
+                if profile.mode == ProxyMode::Direct {
+                    read_system_proxy()
+                } else {
+                    Err("当前 Linux 桌面未检测到 GNOME (gsettings) 或 KDE (kwriteconfig) 系统代理服务，环境变量仍可同步使用".to_string())
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn read_system_proxy() -> Result<SystemProxyState, String> {
+    linux_proxy::read_system_proxy()
+}
+
+#[cfg(target_os = "linux")]
+pub fn apply_profile_to_system(profile: &ProxyProfile) -> Result<SystemProxyState, String> {
+    linux_proxy::apply_profile_to_system(profile)
 }
 
 #[cfg(test)]

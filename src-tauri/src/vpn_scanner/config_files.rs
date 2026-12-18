@@ -247,6 +247,93 @@ pub(super) fn scan_installed_configs() -> (Vec<ConfigCandidate>, usize) {
         ));
     }
 
+    let mut posix_roots: Vec<PathBuf> = Vec::new();
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        posix_roots.push(home.join("Library").join("Application Support"));
+        posix_roots.push(home.join(".config"));
+        posix_roots.push(home.join(".local").join("share"));
+    }
+    if let Some(xdg_cfg) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {
+        posix_roots.push(xdg_cfg);
+    }
+    if let Some(xdg_data) = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from) {
+        posix_roots.push(xdg_data);
+    }
+    for root in &posix_roots {
+        targets.push((
+            "Clash Verge Rev",
+            "#6366f1",
+            root.join("io.github.clash-verge-rev.clash-verge-rev")
+                .join("clash-verge.yaml"),
+            false,
+        ));
+        targets.push((
+            "Clash Verge Rev",
+            "#6366f1",
+            root.join("io.github.clash-verge-rev.clash-verge-rev")
+                .join("config.yaml"),
+            false,
+        ));
+        targets.push((
+            "Clash Verge",
+            "#6366f1",
+            root.join("clash-verge").join("config.yaml"),
+            false,
+        ));
+        targets.push((
+            "Mihomo Party",
+            "#0ea5e9",
+            root.join("mihomo-party").join("config.yaml"),
+            false,
+        ));
+        targets.push((
+            "Clash Party",
+            "#0ea5e9",
+            root.join("clash-party").join("config.yaml"),
+            false,
+        ));
+        targets.push((
+            "FlClash",
+            "#0ea5e9",
+            root.join("com.follow.clash").join("config.yaml"),
+            false,
+        ));
+        targets.push((
+            "Clash Nyanpasu",
+            "#ec4899",
+            root.join("clash-nyanpasu").join("clash-config.yaml"),
+            false,
+        ));
+        targets.push((
+            "Hiddify",
+            "#10b981",
+            root.join("Hiddify").join("hiddify.json"),
+            true,
+        ));
+        targets.push((
+            "Karing",
+            "#6366f1",
+            root.join("Karing").join("config.json"),
+            true,
+        ));
+        for (name, p, is_json) in find_v2rayn_configs(root) {
+            let _ = name;
+            targets.push(("v2rayN", "#10b981", p, is_json));
+        }
+        targets.push((
+            "Clash",
+            "#0ea5e9",
+            root.join("clash").join("config.yaml"),
+            false,
+        ));
+        targets.push((
+            "Mihomo",
+            "#0ea5e9",
+            root.join("mihomo").join("config.yaml"),
+            false,
+        ));
+    }
+
     let mut seen_paths = BTreeSet::new();
     let mut results = Vec::new();
     let mut scanned_files = 0usize;

@@ -1,16 +1,18 @@
 # ProxySwitch 开发文档
 
-本文档面向参与 `ProxySwitch` 二次开发、架构理解与构建发版的开发者，内容基于当前代码库（`v0.2.1`，Windows x64）实际实现编写。日常快速定位文件与 AI 协作约定另见 [AGENTS.md](../AGENTS.md)。
+本文档面向参与 `ProxySwitch` 二次开发、架构理解与构建发版的开发者，内容基于当前代码库（`v0.2.1`，支持 **Windows / macOS / Linux**）实际实现编写。日常快速定位文件与 AI 协作约定另见 [AGENTS.md](../AGENTS.md)。
 
 ---
 
 ## 1. 开发环境与前置依赖
 
-- **操作系统**：Windows 10 / Windows 11（x64）
+- **支持平台**：Windows 10/11 (x64)、macOS (Apple Silicon `aarch64` & Intel `x86_64`)、Linux (x64)
 - **Node.js**：20 LTS 或更高版本（Windows PowerShell 若默认禁止脚本策略，请使用 `npm.cmd` 或 `cmd.exe` 执行命令）
-- **Rust 工具链**：Stable MSVC 工具链（项目含 `Cargo.lock`，建议使用 `--locked` 构建和测试）
-- **MSVC 编译环境**：Visual Studio Build Tools（含 `C++ x64/x86 生成工具` 与 Windows SDK；编译/测试前需先初始化 `vcvars64.bat`）
-- **运行时依赖**：Microsoft Edge WebView2 Runtime（Tauri 2 桌面窗口渲染容器）
+- **Rust 工具链**：Stable（项目含 `Cargo.lock`，建议使用 `--locked` 构建和测试）
+- **平台系统依赖**：
+  - **Windows**：Visual Studio Build Tools（`vcvars64.bat`）+ Microsoft Edge WebView2 Runtime
+  - **macOS**：Xcode Command Line Tools
+  - **Linux (Debian/Ubuntu)**：`libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`
 
 ---
 
@@ -65,14 +67,14 @@ flowchart TD
 | `settings_commands.rs` | 设置更新（含开机自启动）、UI 模式切换、傻瓜模式立即检测、环境变量立即同步与清空 |
 | `import_export.rs` | JSON 预设导入/导出文件对话框、`scan_vpns` 扫描、导入已发现 VPN |
 | `models.rs` | 前后端共享模型定义（`AppConfig`、`ProxyProfile`、`AppSnapshot`、`ActiveProxyOwner`、`RunningVpnInfo` 等）与端点显示格式化 |
-| `config_store.rs` | 配置文件读取/初始化/原子写入、预设校验、`ExportBundle` 导入合并 |
-| `proxy_win.rs` | Windows `Internet Settings` 注册表读写、代理字符串与分协议解析、`is_loopback_host` 回环判定与预设匹配 |
-| `env_win.rs` | `HKCU\Environment` 读写（`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`）、残留 `ALL_PROXY` 及小写重复项清理、`WM_SETTINGCHANGE` 广播 |
-| `autostart.rs` | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 自启动项读写（`--minimized`） |
+| `config_store.rs` | 配置文件读取/初始化/原子写入、旧标识 `com.proxyswitch.app` 自动迁移、`ExportBundle` 导入合并 |
+| `proxy_win.rs` | 跨平台系统代理读写（Windows 注册表 + WinINet、macOS `networksetup`、Linux GNOME `gsettings` / KDE `kioslaverc`）、回环判定与预设匹配 |
+| `env_win.rs` | 跨平台环境变量同步（Windows `HKCU\Environment` + `WM_SETTINGCHANGE`；macOS/Linux `~/.config/proxyswitch/proxy.env` + Shell hook + macOS `launchctl`） |
+| `autostart.rs` | 跨平台开机自启动（Windows `HKCU\Run`、macOS `LaunchAgents` plist、Linux XDG `.desktop`） |
 | `port_check.rs` | 本地端口并发连通性与软件占用判定（区分 `online` / `partial` / `offline` / `occupiedByOther` / `na`） |
 | `tray.rs` / `tray_actions.rs` | 动态 RGBA 托盘图标绘制、上下文菜单构建与菜单点击/切换处理 |
-| `app_identity/` | `mod.rs`（统一入口与 `app_key` 匹配）、`process_tree.rs` / `process_rules.rs`（Toolhelp 进程树回溯宿主 GUI 并拦截启动器）、`metadata.rs` / `brand.rs`（PE 版本/窗口标题/安装目录品牌识别）、`icon.rs` / `cache.rs`（GDI 真实图标提取与有界缓存） |
-| `vpn_scanner/` | `mod.rs`（单轮扫描入口与端口归属缓存）、`listeners.rs`（`GetExtendedTcpTable` 枚举 IPv4/IPv6 本地监听）、`probe.rs`（HTTP/SOCKS5 协议握手探测）、`config_files.rs`（常见客户端配置文件端口解析）、`assemble.rs` / `profiles.rs`（结果归并、去重与生成预设） |
+| `app_identity/` | `mod.rs`（统一入口与 `app_key` 匹配）、`process_tree.rs` / `process_rules.rs`（Windows Toolhelp / macOS `ps` / Linux `/proc` 进程树回溯与启动器拦截）、`metadata.rs` / `brand.rs`（Windows PE / macOS `Info.plist` / 安装目录品牌识别）、`icon.rs` / `cache.rs`（Windows GDI 真实图标提取与有界缓存，macOS/Linux 优雅回退 `None`） |
+| `vpn_scanner/` | `mod.rs`（单轮扫描入口与端口归属缓存）、`listeners.rs`（Windows `GetExtendedTcpTable` / macOS `lsof` / Linux `/proc/net/tcp*` 监听枚举）、`probe.rs`（HTTP/SOCKS5 协议握手探测）、`config_files.rs`（三端常见客户端配置文件端口解析）、`assemble.rs` / `profiles.rs`（结果归并、去重与生成预设） |
 
 ### 3.2 React 前端（`src/`）
 
@@ -145,11 +147,11 @@ flowchart TD
 - 傻瓜模式单轮巡检通过 `vpn_scanner::scan_vpns_with_owners` 在同一轮内完成「本地监听枚举 + 进程快照归属 + 预设批量探测」，同 PID 多端口不重复解析进程信息。
 - 当预设已绑定 `appIdentity` 时，若目标端口被同端口的另一款软件进程占用，状态会被标记为 `occupiedByOther` 并附带 `occupiedByName`，在界面上给出明确的切换/关闭占用提示，而不是错误当作目标软件在线。
 
-### 5.4 Windows 系统代理与用户环境变量
+### 5.4 系统代理、环境变量与配置文件
 
-- **系统代理（`proxy_win.rs`）**：写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`（`ProxyEnable`、`ProxyServer`、`ProxyOverride`、`AutoConfigURL`），并调用 WinINet `InternetSetOptionW` 使浏览器与系统组件立即感知。
-- **用户环境变量（`env_win.rs`）**：写入 `HKCU\Environment` 下的 `HTTP_PROXY`、`HTTPS_PROXY` 与转换后的 `NO_PROXY`（将通配旁路列表转换为 CIDR/域规则）；在直连、PAC 或仅 SOCKS5 场景自动清空代理变量；每次同步顺带清理残留 `ALL_PROXY` 及大小写重复变量，并广播 `WM_SETTINGCHANGE`。
-- **配置文件（`config_store.rs`）**：保存在 `%APPDATA%\com.proxyswitch.app\config.json`，结构 `version` 当前为 `1`，使用临时文件写入后替换以保证写入原子性。
+- **系统代理（`proxy_win.rs`）**：Windows 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 并调用 `InternetSetOptionW`；macOS 通过 `/usr/sbin/networksetup` 配置活跃网络服务的 Web/SecureWeb/SOCKS/AutoProxy 与旁路域；Linux 自动探测 GNOME `gsettings`（`org.gnome.system.proxy`）或 KDE `kioslaverc`（`kreadconfig6`/`kwriteconfig6` 与 `5` 版本）。
+- **环境变量（`env_win.rs`）**：Windows 同步 `HKCU\Environment` 的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`、清理 `ALL_PROXY` 及大小写重复变量并广播 `WM_SETTINGCHANGE`；macOS/Linux 生成 `~/.config/proxyswitch/proxy.env` 并向现有 Shell rc 文件幂等写入 `# >>> ProxySwitch >>>` source 块（macOS 同步调用 `launchctl setenv` / `unsetenv`）。
+- **配置文件（`config_store.rs`）**：应用标识统一为 `com.proxyswitch.desktop`（首次启动若旧目录 `com.proxyswitch.app/config.json` 存在则自动复制迁移并保留原件备份），结构 `version` 当前为 `1`，使用临时文件写入后替换以保证原子性。
 
 ---
 

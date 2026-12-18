@@ -1,4 +1,6 @@
 use super::*;
+
+#[cfg(target_os = "windows")]
 pub fn snapshot_processes() -> HashMap<u32, ProcessEntry> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -41,6 +43,7 @@ pub fn snapshot_processes() -> HashMap<u32, ProcessEntry> {
     map
 }
 
+#[cfg(target_os = "windows")]
 pub fn query_process_exe_path(pid: u32) -> Option<String> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{
@@ -64,6 +67,137 @@ pub fn query_process_exe_path(pid: u32) -> Option<String> {
         } else {
             None
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn snapshot_processes() -> HashMap<u32, ProcessEntry> {
+    let mut map = HashMap::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return map;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Ok(pid) = file_name.parse::<u32>() else {
+            continue;
+        };
+        let stat_path = entry.path().join("stat");
+        let Ok(stat) = std::fs::read_to_string(stat_path) else {
+            continue;
+        };
+        let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else {
+            continue;
+        };
+        if close <= open {
+            continue;
+        }
+        let comm = stat[open + 1..close].trim().to_string();
+        let rest = stat[close + 1..].trim_start();
+        let mut fields = rest.split_whitespace();
+        let _state = fields.next();
+        let Some(ppid_str) = fields.next() else {
+            continue;
+        };
+        let Ok(parent_pid) = ppid_str.parse::<u32>() else {
+            continue;
+        };
+        let process_name = query_process_exe_path(pid)
+            .and_then(|p| {
+                Path::new(&p)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(ToString::to_string)
+            })
+            .unwrap_or(comm);
+        if !process_name.is_empty() {
+            map.insert(
+                pid,
+                ProcessEntry {
+                    parent_pid,
+                    process_name,
+                },
+            );
+        }
+    }
+    map
+}
+
+#[cfg(target_os = "linux")]
+pub fn query_process_exe_path(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    std::fs::read_link(format!("/proc/{}/exe", pid))
+        .ok()
+        .and_then(|p| p.to_str().map(ToString::to_string))
+}
+
+#[cfg(target_os = "macos")]
+pub fn snapshot_processes() -> HashMap<u32, ProcessEntry> {
+    let mut map = HashMap::new();
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-axo", "pid=,ppid=,comm="])
+        .output()
+    else {
+        return map;
+    };
+    if !out.status.success() {
+        return map;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((pid_str, rest1)) = trimmed.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let rest1 = rest1.trim_start();
+        let Some((ppid_str, comm)) = rest1.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let (Ok(pid), Ok(parent_pid)) = (pid_str.parse::<u32>(), ppid_str.parse::<u32>()) else {
+            continue;
+        };
+        let comm_path = comm.trim();
+        let process_name = Path::new(comm_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(comm_path)
+            .to_string();
+        if !process_name.is_empty() {
+            map.insert(
+                pid,
+                ProcessEntry {
+                    parent_pid,
+                    process_name,
+                },
+            );
+        }
+    }
+    map
+}
+
+#[cfg(target_os = "macos")]
+pub fn query_process_exe_path(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    let out = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
     }
 }
 

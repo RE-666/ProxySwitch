@@ -1,4 +1,7 @@
+#[cfg(target_os = "windows")]
 use super::*;
+
+#[cfg(target_os = "windows")]
 unsafe fn query_ver_string(block: *const c_void, sub_block: &str) -> Option<String> {
     use windows_sys::Win32::Storage::FileSystem::VerQueryValueW;
 
@@ -20,6 +23,7 @@ unsafe fn query_ver_string(block: *const c_void, sub_block: &str) -> Option<Stri
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn read_pe_version_strings(exe_path: &str) -> (Option<String>, Option<String>) {
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
@@ -94,6 +98,7 @@ pub fn read_pe_version_strings(exe_path: &str) -> (Option<String>, Option<String
     )
 }
 
+#[cfg(target_os = "windows")]
 fn is_ignored_window_title(title: &str) -> bool {
     let lower = title.trim().to_ascii_lowercase();
     lower.is_empty()
@@ -105,6 +110,7 @@ fn is_ignored_window_title(title: &str) -> bool {
         || lower == ".net-broadcasteventwindow"
 }
 
+#[cfg(target_os = "windows")]
 pub fn find_window_title_for_pid(target_pid: u32) -> Option<String> {
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -154,4 +160,81 @@ pub fn find_window_title_for_pid(target_pid: u32) -> Option<String> {
 
     // Prefer concise, non-status-looking window titles
     state.titles.into_iter().find(|t| t.chars().count() <= 40)
+}
+
+#[cfg(target_os = "macos")]
+pub fn read_pe_version_strings(exe_path: &str) -> (Option<String>, Option<String>) {
+    use super::FileCache;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::sync::OnceLock;
+
+    fn find_app_plist(exe_path: &str) -> Option<PathBuf> {
+        let mut curr = Some(Path::new(exe_path));
+        while let Some(p) = curr {
+            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                if name.ends_with(".app") {
+                    let plist = p.join("Contents").join("Info.plist");
+                    if plist.is_file() {
+                        return Some(plist);
+                    }
+                }
+            }
+            curr = p.parent();
+        }
+        None
+    }
+
+    let Some(plist) = find_app_plist(exe_path) else {
+        return (None, None);
+    };
+    let plist_str = plist.to_string_lossy().to_string();
+
+    static CACHE: OnceLock<FileCache<(Option<String>, Option<String>)>> = OnceLock::new();
+    CACHE.get_or_init(FileCache::new).get(
+        &plist_str,
+        || {
+            let Ok(out) = Command::new("/usr/bin/plutil")
+                .args(["-convert", "json", "-o", "-", &plist_str])
+                .output()
+            else {
+                return (None, None);
+            };
+            if !out.status.success() {
+                return (None, None);
+            }
+            let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+                return (None, None);
+            };
+            let display = json
+                .get("CFBundleDisplayName")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let bundle = json
+                .get("CFBundleName")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            (display.or_else(|| bundle.clone()), bundle)
+        },
+        |(product, description)| product.is_some() || description.is_some(),
+    )
+}
+
+#[cfg(target_os = "macos")]
+pub fn find_window_title_for_pid(_target_pid: u32) -> Option<String> {
+    None
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub fn read_pe_version_strings(_exe_path: &str) -> (Option<String>, Option<String>) {
+    (None, None)
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub fn find_window_title_for_pid(_target_pid: u32) -> Option<String> {
+    None
 }

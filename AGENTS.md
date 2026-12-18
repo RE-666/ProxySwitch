@@ -1,6 +1,6 @@
 # ProxySwitch 项目导航
 
-Windows x64 · Tauri 2 / Rust · React 19 / TypeScript / Vite。项目概览见 [README.md](README.md)，完整开发与架构文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)，版本规范见 [VERSIONING.md](VERSIONING.md)，更新记录见 [CHANGELOG.md](CHANGELOG.md)，发版验证记录归档在 `releases/vX.Y.Z/VERIFICATION.md`（例如 `releases/v0.2.0/VERIFICATION.md`）。先按任务定位文件，再读取相关测试。
+Windows / macOS / Linux · Tauri 2 / Rust · React 19 / TypeScript / Vite（云端多平台打包见 `.github/workflows/release.yml`）。项目概览见 [README.md](README.md)，完整开发与架构文档见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)，版本规范见 [VERSIONING.md](VERSIONING.md)，更新记录见 [CHANGELOG.md](CHANGELOG.md)，发版验证记录归档在 `releases/vX.Y.Z/VERIFICATION.md`（例如 `releases/v0.2.0/VERIFICATION.md`）。先按任务定位文件，再读取相关测试。
 
 ## 修改位置
 
