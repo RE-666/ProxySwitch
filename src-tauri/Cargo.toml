@@ -1,0 +1,40 @@
+[package]
+name = "proxy_switch"
+version = "0.2.1"
+description = "Fast Windows System Proxy switcher with port monitoring and tray control"
+authors = ["ProxySwitch"]
+edition = "2021"
+
+[[bin]]
+name = "ProxySwitch"
+path = "src/main.rs"
+
+[lib]
+name = "proxy_switch_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+winreg = "0.55"
+windows-sys = { version = "0.59", features = [
+    "Win32_Networking_WinInet",
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Storage_FileSystem",
+    "Win32_UI_Shell",
+    "Win32_Graphics_Gdi",
+] }
+rfd = "0.15"
+uuid = { version = "1", features = ["v4"] }
+png = "0.18"
+base64 = "0.21"
