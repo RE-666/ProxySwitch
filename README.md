@@ -81,8 +81,8 @@ npm run test:ui
 :: 5. 本地仅构建独立可执行文件（当前主机平台）
 node_modules\.bin\tauri.cmd build --no-bundle
 
-:: 6. Windows 本地打包独立版 + NSIS 安装包（默认跳过 MSI；如需额外生成 MSI 请传 -IncludeMsi）
-npm run build:installer -- -SkipDesktop
+:: 6. Windows 本地打包独立版 + NSIS 安装包，输出至 releases\v<version>\（如需额外生成 MSI 请传 -IncludeMsi）
+npm run build:installer
 ```
 
 > - 推送 `main`、推送 `v*` 标签或手动触发 GitHub Actions [release.yml](.github/workflows/release.yml) 会自动在云端同时构建 **macOS (`aarch64` / `x64` `.dmg`)**、**Linux (`x64` `.deb` / `.AppImage`)** 与 **Windows (`x64` NSIS / `.exe`)**。

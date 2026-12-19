@@ -1,12 +1,20 @@
 param(
-    [switch]$SkipDesktop,
     [switch]$IncludeMsi
 )
 
 $ErrorActionPreference = 'Stop'
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
-$ReleaseDir = Join-Path $ProjectRoot 'release'
+$PackageJsonPath = Join-Path $ProjectRoot 'package.json'
+if (-not (Test-Path -LiteralPath $PackageJsonPath)) {
+    throw "package.json not found at $PackageJsonPath"
+}
+$PackageJson = Get-Content -LiteralPath $PackageJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$Version = "$($PackageJson.version)".Trim()
+if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
+    throw "Invalid version in package.json: '$Version' (expected X.Y.Z)"
+}
+$ReleaseDir = Join-Path (Join-Path $ProjectRoot 'releases') "v$Version"
 $NsisDir = Join-Path $ProjectRoot 'src-tauri\target\release\bundle\nsis'
 $MsiDir = Join-Path $ProjectRoot 'src-tauri\target\release\bundle\msi'
 $BuiltExe = Join-Path $ProjectRoot 'src-tauri\target\release\ProxySwitch.exe'
@@ -88,25 +96,6 @@ if ($IncludeMsi) {
     $OutMsi = Join-Path $ReleaseDir 'ProxySwitch_setup.msi'
     Copy-Item -Force -Path $MsiInstaller.FullName -Destination $OutMsi
     $Delivered += $OutMsi
-}
-
-if (-not $SkipDesktop) {
-    $DesktopPath = [Environment]::GetFolderPath('Desktop')
-    if ([string]::IsNullOrWhiteSpace($DesktopPath)) {
-        throw 'Unable to resolve Desktop path.'
-    }
-    $TargetDir = Join-Path $DesktopPath 'ProxySwitch'
-    if (-not (Test-Path $TargetDir)) {
-        New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
-    }
-    $DeskExe = Join-Path $TargetDir 'ProxySwitch_setup.exe'
-    Copy-Item -Force -Path $OutExe -Destination $DeskExe
-    $Delivered += $DeskExe
-    if ($IncludeMsi -and $OutMsi) {
-        $DeskMsi = Join-Path $TargetDir 'ProxySwitch_setup.msi'
-        Copy-Item -Force -Path $OutMsi -Destination $DeskMsi
-        $Delivered += $DeskMsi
-    }
 }
 
 Write-Output ''

@@ -187,10 +187,10 @@ npm run test:ui
   ```
 - **构建独立版 + NSIS 安装包**（默认已跳过 MSI）：
   ```bat
-  npm run build:installer -- -SkipDesktop
+  npm run build:installer
   ```
-  - 产物输出至 `release/`（`ProxySwitch.exe` 与 `ProxySwitch_setup.exe`）。
-  - 如需同步覆盖桌面 `ProxySwitch` 目录，去掉 `-SkipDesktop`；仅在显式需要 MSI 时额外传入 `-IncludeMsi`。
+  - 产物直接输出至 `releases/vX.Y.Z/`（`ProxySwitch.exe` 与 `ProxySwitch_setup.exe`，版本号读取自 `package.json`）。
+  - 不再同步或写入桌面 `ProxySwitch` 目录；仅在显式需要 MSI 时额外传入 `-IncludeMsi`。
 
 ---
 
