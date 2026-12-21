@@ -63,5 +63,5 @@ npm run build:installer
 
 - 受限环境若 rustdoc 无法生成临时文件，用 cargo test --locked --lib --bins --manifest-path src-tauri/Cargo.toml 单独验证单元测试，并在记录中注明文档测试状态。
 - 打包配置见 src-tauri/tauri.conf.json、src-tauri/installer/nsis-hooks.nsh、scripts/build-installer.ps1。默认直接输出至 releases/vX.Y.Z/ProxySwitch.exe 与 releases/vX.Y.Z/ProxySwitch_setup.exe（NSIS，版本号读取自 package.json）；默认不打包 MSI，仅在显式传入 -IncludeMsi 时额外构建。
-- 本地打包不再同步或写入当前用户桌面的 ProxySwitch 文件夹。
-- npm run clean:rust 仅在确认不再需要当前副本编译缓存时执行。原目录与桌面旧包应保留到升级验证完成。
+- 禁止在用户桌面创建或同步 ProxySwitch 文件夹（无论是本地打包还是拉取 GitHub Release 同步本机）：产物仅归档至 releases/vX.Y.Z/，本机升级时仅更新桌面快捷方式 ProxySwitch.lnk 与开机自启指向，不再向桌面复制任何安装包文件夹。
+- npm run clean:rust 仅在确认不再需要当前副本编译缓存时执行。上一版本 releases/vX.Y.Z 目录应保留到升级验证完成。

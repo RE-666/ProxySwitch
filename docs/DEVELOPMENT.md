@@ -200,7 +200,7 @@ npm run test:ui
   npm run build:installer
   ```
   - 产物直接输出至 `releases/vX.Y.Z/`（`ProxySwitch.exe` 与 `ProxySwitch_setup.exe`，版本号读取自 `package.json`）。
-  - 不再同步或写入桌面 `ProxySwitch` 目录；仅在显式需要 MSI 时额外传入 `-IncludeMsi`。
+  - 禁止在桌面创建或同步 `ProxySwitch` 文件夹（本地打包与同步 GitHub Release 均仅写入 `releases/vX.Y.Z/`）；仅在显式需要 MSI 时额外传入 `-IncludeMsi`。
 
 ---
 
