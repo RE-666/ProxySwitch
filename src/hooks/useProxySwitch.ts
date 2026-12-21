@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import type { AppSnapshot, DiscoveredVpn, ToastItem } from "../types";
+import type { AppSnapshot, DiscoveredVpn, ToastItem, UpdateState } from "../types";
 import { useProxyActions } from "./useProxyActions";
 
 export function useProxySwitch() {
@@ -12,6 +12,8 @@ export function useProxySwitch() {
   const discoveryRequest = useRef(0);
   const lastDiscoveryCheckRef = useRef<number>(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [updateState, setUpdateState] = useState<UpdateState | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
 
   const pushToast = useCallback(
     (kind: ToastItem["kind"], title: string, detail?: string) => {
@@ -64,11 +66,32 @@ export function useProxySwitch() {
     void refreshSnapshot();
     let disposed = false;
     let unlisten: (() => void) | undefined;
+    let unlistenUpdate: (() => void) | undefined;
+    let unlistenOpenUpdate: (() => void) | undefined;
+
     void api.onStateUpdated((snap) => {
       setSnapshot(snap);
     }).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;
+    });
+
+    void api.getUpdateState().then((st) => {
+      if (!disposed) setUpdateState(st);
+    }).catch(() => {});
+
+    void api.onUpdateStateChanged((st) => {
+      if (!disposed) setUpdateState(st);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenUpdate = fn;
+    });
+
+    void api.onOpenUpdateModal(() => {
+      if (!disposed) setShowUpdateModal(true);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenOpenUpdate = fn;
     });
 
     const onFocus = () => {
@@ -83,6 +106,8 @@ export function useProxySwitch() {
     return () => {
       disposed = true;
       unlisten?.();
+      unlistenUpdate?.();
+      unlistenOpenUpdate?.();
       window.removeEventListener("focus", onFocus);
     };
   }, [refreshSnapshot, checkRunningDiscovery]);
@@ -124,6 +149,77 @@ export function useProxySwitch() {
     );
   }, [snapshot, search]);
 
+  const handleCheckForUpdate = useCallback(async () => {
+    try {
+      const next = await api.checkForUpdate(true);
+      setUpdateState(next);
+      if (next.phase === "upToDate") {
+        pushToast("success", "当前已是最新版本", `v${next.currentVersion}`);
+      } else if (next.phase === "ready" && next.latestVersion) {
+        pushToast("success", `新版本 v${next.latestVersion} 已就绪`, "校验通过，点击即可更新");
+      } else if (next.phase === "available" && next.latestVersion) {
+        pushToast("info", `发现新版本 v${next.latestVersion}`, "可在更新详情中下载或查看");
+      } else if (next.phase === "error" && next.error) {
+        pushToast("error", "检查更新失败", next.error);
+      }
+    } catch (err) {
+      pushToast("error", "检查更新失败", String(err));
+    }
+  }, [pushToast]);
+
+  const handleDownloadUpdate = useCallback(async () => {
+    try {
+      const next = await api.downloadUpdateNow();
+      setUpdateState(next);
+      if (next.phase === "ready" && next.latestVersion) {
+        pushToast("success", `v${next.latestVersion} 下载校验完成`, "点击「立即重启更新」或「打开安装包」");
+      }
+    } catch (err) {
+      pushToast("error", "下载更新失败", String(err));
+    }
+  }, [pushToast]);
+
+  const handleInstallUpdate = useCallback(async () => {
+    try {
+      const next = await api.installDownloadedUpdate();
+      setUpdateState(next);
+      if (next.actionHint) {
+        pushToast("info", "安装包已打开", "请按提示完成安装");
+      }
+    } catch (err) {
+      pushToast("error", "应用更新失败", String(err));
+    }
+  }, [pushToast]);
+
+  const handleSkipUpdate = useCallback(async (version: string) => {
+    try {
+      const next = await api.skipUpdateVersion(version);
+      setUpdateState(next);
+      setShowUpdateModal(false);
+      pushToast("info", `已跳过 v${version}`, "可在设置中随时取消跳过");
+    } catch (err) {
+      pushToast("error", "跳过版本失败", String(err));
+    }
+  }, [pushToast]);
+
+  const handleClearSkippedUpdate = useCallback(async () => {
+    try {
+      const next = await api.skipUpdateVersion(null);
+      setUpdateState(next);
+      pushToast("success", "已恢复更新提醒");
+    } catch (err) {
+      pushToast("error", "取消跳过失败", String(err));
+    }
+  }, [pushToast]);
+
+  const handleOpenReleasePage = useCallback(async (url?: string) => {
+    try {
+      await api.openUpdateReleasePage(url);
+    } catch (err) {
+      pushToast("error", "打开 Release 页面失败", String(err));
+    }
+  }, [pushToast]);
+
   const actions = useProxyActions({
     snapshot, setSnapshot, setBusy, pushToast,
     resetDiscovery: () => {
@@ -135,6 +231,10 @@ export function useProxySwitch() {
   return {
     snapshot, busy, search, setSearch, refreshSnapshot, discoveredRunning,
     showDiscoveryBanner, dismissDiscovery: () => setDismissedDiscoveryKey(discoveryKey),
-    filteredProfiles, toasts, dismissToast, ...actions,
+    filteredProfiles, toasts, dismissToast,
+    updateState, showUpdateModal, setShowUpdateModal,
+    handleCheckForUpdate, handleDownloadUpdate, handleInstallUpdate,
+    handleSkipUpdate, handleClearSkippedUpdate, handleOpenReleasePage,
+    ...actions,
   };
 }

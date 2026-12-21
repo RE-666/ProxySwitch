@@ -1,23 +1,39 @@
-import { Globe, RefreshCw, Settings } from "lucide-react";
-import type { UiMode } from "../types";
+import { ArrowUpCircle, Globe, RefreshCw, Settings } from "lucide-react";
+import type { UiMode, UpdateState } from "../types";
 import { ModeSwitcher } from "./EnvStatusStrip";
 
 interface TopbarProps {
   uiMode: UiMode;
   busy: boolean;
+  updateState?: UpdateState | null;
   onSwitchUiMode: (mode: UiMode) => void;
   onRefreshOrReconcile: () => void;
   onOpenSettings: () => void;
+  onOpenUpdateModal?: () => void;
 }
 
 export function Topbar({
   uiMode,
   busy,
+  updateState,
   onSwitchUiMode,
   onRefreshOrReconcile,
   onOpenSettings,
+  onOpenUpdateModal,
 }: TopbarProps) {
   const isSimple = uiMode === "simple";
+  const showUpdatePill =
+    !!updateState &&
+    !updateState.skipped &&
+    (updateState.phase === "ready" ||
+      updateState.phase === "downloading" ||
+      updateState.phase === "available");
+  const updatePillText =
+    updateState?.phase === "ready"
+      ? `v${updateState.latestVersion ?? ""} 可更新`
+      : updateState?.phase === "downloading"
+        ? "下载中"
+        : `新版本`;
 
   return (
     <div className="topbar">
@@ -40,6 +56,17 @@ export function Topbar({
       </div>
 
       <div className="toolbar-actions">
+        {showUpdatePill && onOpenUpdateModal && (
+          <button
+            type="button"
+            className={`update-pill ${updateState?.phase ?? ""}`}
+            onClick={onOpenUpdateModal}
+            title={`查看并更新至 v${updateState?.latestVersion ?? ""}`}
+          >
+            <ArrowUpCircle size={13} />
+            <span>{updatePillText}</span>
+          </button>
+        )}
         {isSimple ? (
           <button
             className="btn btn-primary"

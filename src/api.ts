@@ -9,6 +9,7 @@ import type {
   ProxyProfile,
   ScanReport,
   UiMode,
+  UpdateState,
 } from "./types";
 
 export const api = {
@@ -42,6 +43,20 @@ export const api = {
   importDiscoveredProfiles: (profiles: ProxyProfile[]): Promise<ImportResult> =>
     invoke("import_discovered_profiles", { profiles }),
   quitApp: (): Promise<void> => invoke("quit_app"),
+  getUpdateState: (): Promise<UpdateState> => invoke("get_update_state"),
+  checkForUpdate: (manual: boolean): Promise<UpdateState> =>
+    invoke("check_for_update", { manual }),
+  downloadUpdateNow: (): Promise<UpdateState> => invoke("download_update_now"),
+  installDownloadedUpdate: (): Promise<UpdateState> =>
+    invoke("install_downloaded_update"),
+  skipUpdateVersion: (version: string | null): Promise<UpdateState> =>
+    invoke("skip_update_version", { version }),
+  openUpdateReleasePage: (url?: string): Promise<void> =>
+    invoke("open_update_release_page", { url: url ?? null }),
   onStateUpdated: (cb: (snapshot: AppSnapshot) => void): Promise<UnlistenFn> =>
     listen<AppSnapshot>("state-updated", (event) => cb(event.payload)),
+  onUpdateStateChanged: (cb: (state: UpdateState) => void): Promise<UnlistenFn> =>
+    listen<UpdateState>("update-state-changed", (event) => cb(event.payload)),
+  onOpenUpdateModal: (cb: () => void): Promise<UnlistenFn> =>
+    listen("open-update-modal", () => cb()),
 };

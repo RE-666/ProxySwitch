@@ -13,13 +13,18 @@ use crate::{
     proxy_win::read_system_proxy,
     simple_mode::reconcile_simple_mode,
 };
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 #[tauri::command]
 pub(crate) fn update_settings(
     app: AppHandle,
     state: State<'_, Mutex<AppRuntimeState>>,
-    settings: AppSettings,
+    mut settings: AppSettings,
 ) -> Result<AppSnapshot, String> {
+    settings.update_mirror_url =
+        crate::updater::version::normalize_mirror_prefix(&settings.update_mirror_url)?
+            .unwrap_or_default();
+    let skipped_opt = settings.skipped_update_version.clone();
+
     let snapshot = {
         let mut guard = state.lock().map_err(|_| "状态锁异常".to_string())?;
         guard.invalidate_scans();
@@ -40,6 +45,12 @@ pub(crate) fn update_settings(
         guard.last_snapshot = Some(snap.clone());
         snap
     };
+
+    if let Some(mgr) = app.try_state::<crate::updater::UpdateManager>() {
+        if let Some(updated_state) = mgr.sync_skipped_from_settings(skipped_opt.as_deref()) {
+            let _ = app.emit("update-state-changed", &updated_state);
+        }
+    }
 
     publish_snapshot(&app, &snapshot);
     Ok(snapshot)

@@ -1,6 +1,6 @@
 # ProxySwitch 开发文档
 
-本文档面向参与 `ProxySwitch` 二次开发、架构理解与构建发版的开发者，内容基于当前代码库（`v0.2.1`，支持 **Windows / macOS / Linux**）实际实现编写。日常快速定位文件与 AI 协作约定另见 [AGENTS.md](../AGENTS.md)。
+本文档面向参与 `ProxySwitch` 二次开发、架构理解与构建发版的开发者，内容基于当前代码库（`v0.3.0`，支持 **Windows / macOS / Linux**）实际实现编写。日常快速定位文件与 AI 协作约定另见 [AGENTS.md](../AGENTS.md)。
 
 ---
 
@@ -12,7 +12,7 @@
 - **平台系统依赖**：
   - **Windows**：Visual Studio Build Tools（`vcvars64.bat`）+ Microsoft Edge WebView2 Runtime
   - **macOS**：Xcode Command Line Tools
-  - **Linux (Debian/Ubuntu)**：`libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`
+  - **Linux (Debian/Ubuntu)**：`libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev pkg-config`
 
 ---
 
@@ -31,7 +31,7 @@ flowchart TD
     Identity["进程识别与探测 (app_identity/*, vpn_scanner/*, port_check.rs)"]
 
     UI --> Hooks --> API
-    API -- "17 个 invoke 命令" --> Tauri
+    API -- "23 个 invoke 命令" --> Tauri
     Tauri --> State
     State --> WinSys
     State --> Identity
@@ -58,7 +58,7 @@ flowchart TD
 
 | 模块路径 | 核心职责 |
 | --- | --- |
-| `main.rs` / `lib.rs` | 二进制入口、单实例插件、启动初始化（支持 `--minimized`）、托盘创建、关窗最小化拦截及 17 个 IPC 命令注册 |
+| `main.rs` / `lib.rs` | 二进制入口、单实例插件、启动初始化（支持 `--minimized`）、托盘创建、关窗最小化拦截及 23 个 IPC 命令注册 |
 | `state.rs` | `AppRuntimeState` 内存状态、配置路径、手动变更使旧巡检失效的 `revision` 票据机制（`invalidate_scans` / `begin_scan` / `check_scan`） |
 | `runtime.rs` | 快照构建（`build_snapshot` / `build_snapshot_with_owners`）、统一广播 `publish_snapshot`、预设应用流水线与环境变量联动 |
 | `poller.rs` | 后台巡检线程 `spawn_background_poller`（按 `poll_interval_secs` 1–30s 休眠轮询，傻瓜模式触发自动适配，标准模式同步环境变量与状态） |
@@ -75,6 +75,7 @@ flowchart TD
 | `tray.rs` / `tray_actions.rs` | 动态 RGBA 托盘图标绘制、上下文菜单构建与菜单点击/切换处理 |
 | `app_identity/` | `mod.rs`（统一入口与 `app_key` 匹配）、`process_tree.rs` / `process_rules.rs`（Windows Toolhelp / macOS `ps` / Linux `/proc` 进程树回溯与启动器拦截）、`metadata.rs` / `brand.rs`（Windows PE / macOS `Info.plist` / 安装目录品牌识别）、`icon.rs` / `cache.rs`（Windows GDI 真实图标提取与有界缓存，macOS/Linux 优雅回退 `None`） |
 | `vpn_scanner/` | `mod.rs`（单轮扫描入口与端口归属缓存）、`listeners.rs`（Windows `GetExtendedTcpTable` / macOS `lsof` / Linux `/proc/net/tcp*` 监听枚举）、`probe.rs`（HTTP/SOCKS5 协议握手探测）、`config_files.rs`（三端常见客户端配置文件端口解析）、`assemble.rs` / `profiles.rs`（结果归并、去重与生成预设） |
+| `updater/` | `mod.rs`（调度与 6 个更新命令）、`version.rs`（严格语义版本、SHA-256 清单与镜像 URL 校验）、`network.rs`（实时系统代理、GitHub API 与跳转回退、流式下载校验）、`install.rs`（跨平台安装形态检测与替换/拉起） |
 
 ### 3.2 React 前端（`src/`）
 
@@ -91,7 +92,8 @@ flowchart TD
 | `components/ProfileCard.tsx` | 标准模式预设卡片（显示真实图标、内核标识、监听状态与操作按钮） |
 | `components/ProfileModal.tsx` | 新建/编辑预设弹窗（直连/手动统一/手动分协议/PAC 与绕过列表） |
 | `components/ScanVpnModal.tsx` | 扫描本机运行中 VPN 与本地配置文件端口弹窗 |
-| `components/SettingsModal.tsx` | 主题、托盘最小化、开机自启动、环境变量管理、导入导出与注册表底层状态面板 |
+| `components/SettingsModal.tsx` | 主题、托盘最小化、开机自启动、环境变量管理、软件更新、导入导出与注册表底层状态面板 |
+| `components/UpdateModal.tsx` | 更新详情确认框（版本差异、下载进度条、SHA-256 校验状态、更新日志、平台提示与跳过） |
 | `components/AppIconBadge.tsx` / `Toast.tsx` | 应用图标徽章（含状态圆点与首字母回退）及通知气泡栈 |
 | `styles.css` / `styles/*.css` | 按 `tokens.css` → `layout.css` → `modals.css` → `feedback-scan.css` → `simple-mode.css` 顺序导入的模块化样式表 |
 
@@ -99,7 +101,7 @@ flowchart TD
 
 ## 4. 前后端 IPC 契约
 
-### 4.1 命令列表（17 个 `#[tauri::command]`）
+### 4.1 命令列表（23 个 `#[tauri::command]`）
 
 | 命令名 | 入参 | 返回值 | 所属模块 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -120,10 +122,18 @@ flowchart TD
 | `scan_vpns` | `includeConfigs: boolean` | `ScanReport` | `import_export.rs` | 扫描本地运行中代理端口（可选扫描客户端配置文件） |
 | `import_discovered_profiles` | `profiles: ProxyProfile[]` | `ImportResult` | `import_export.rs` | 批量导入扫描到的 VPN 预设 |
 | `quit_app` | 无 | `void` | `commands.rs` | 退出应用程序 |
+| `get_update_state` | 无 | `UpdateState` | `updater/mod.rs` | 读取当前更新状态、进度与安装形态 |
+| `check_for_update` | `manual: boolean` | `UpdateState` | `updater/mod.rs` | 检查 GitHub 最新正式版并在允许时后台下载校验 |
+| `download_update_now` | 无 | `UpdateState` | `updater/mod.rs` | 手动下载并校验已发现的新版本安装包 |
+| `install_downloaded_update` | 无 | `UpdateState` | `updater/mod.rs` | 复核 SHA-256 后按当前安装形态替换重启或打开安装包 |
+| `skip_update_version` | `version: string \| null` | `UpdateState` | `updater/mod.rs` | 跳过或取消跳过指定版本提示 |
+| `open_update_release_page` | `url?: string \| null` | `void` | `updater/mod.rs` | 使用默认浏览器打开受校验的本项目 GitHub Release 页面 |
 
 ### 4.2 后端主动推送事件
 
 - `state-updated`（Payload：`AppSnapshot`）：后台巡检发现状态变化或托盘菜单触发切换后，通过 `publish_snapshot` 推送给前端刷新界面。
+- `update-state-changed`（Payload：`UpdateState`）：更新检查、下载进度、校验完成、跳过状态变更或出错时实时推送给前端。
+- `open-update-modal`（无 Payload）：点击系统托盘「发现新版本」菜单项时唤起主窗口并打开更新详情框。
 
 ---
 
@@ -176,8 +186,8 @@ npm run test:ui
 ```
 
 - `npm run check:version`：校验 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 与 `CHANGELOG.md` 顶部版本号完全一致。
-- `cargo test --locked`：运行 Rust 后端 41 项单元测试（涵盖配置读写、环境变量映射、代理字符串解析、进程树/品牌识别、缓存重试、`revision` 并发状态机、模拟端口与协议探测等）。
-- `npm run test:ui`：无头 SSR 渲染验证模式视图、`Topbar` 与 `SettingsModal`，并断言前后端 17 个 IPC 命令名称一一对齐。
+- `cargo test --locked`：运行 Rust 后端 52 项单元测试（涵盖配置读写与旧配置默认字段兼容、环境变量映射、代理字符串解析、进程树/品牌识别、缓存重试、`revision` 并发状态机、模拟端口与协议探测、以及更新器版本/SHA-256/镜像/实时代理与资产映射等）。
+- `npm run test:ui`：无头 SSR 渲染验证模式视图、`Topbar`、`SettingsModal` 与 `UpdateModal`，并断言前后端 23 个 IPC 命令名称一一对齐。
 
 ### 6.3 打包构建
 

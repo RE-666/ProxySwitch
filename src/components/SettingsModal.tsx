@@ -1,33 +1,96 @@
 import { version } from "../../package.json";
-import { useState } from "react";
-import { ChevronDown, ChevronUp, Download, Power, RefreshCw, Trash2, Upload, X } from "lucide-react";
-import type { AppSettings, AppSnapshot } from "../types";
+import { useEffect, useState } from "react";
+import {
+  ArrowUpCircle,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Power,
+  RefreshCw,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import type { AppSettings, AppSnapshot, UpdateState } from "../types";
 
 interface SettingsModalProps {
   snapshot: AppSnapshot;
+  updateState?: UpdateState | null;
   onClose: () => void;
   onUpdateSettings: (settings: AppSettings) => Promise<void>;
   onSyncEnvNow: () => Promise<void>;
   onClearEnvVars: () => Promise<void>;
   onExport: () => Promise<void>;
   onImport: () => Promise<void>;
+  onCheckForUpdate?: () => Promise<void>;
+  onOpenUpdateModal?: () => void;
+  onClearSkippedUpdate?: () => Promise<void>;
   onQuit: () => Promise<void>;
 }
 
 export function SettingsModal({
   snapshot,
+  updateState,
   onClose,
   onUpdateSettings,
   onSyncEnvNow,
   onClearEnvVars,
   onExport,
   onImport,
+  onCheckForUpdate,
+  onOpenUpdateModal,
+  onClearSkippedUpdate,
   onQuit,
 }: SettingsModalProps) {
   const { settings } = snapshot.config;
   const { systemState, envState } = snapshot;
   const [busy, setBusy] = useState(false);
   const [showRaw, setShowRaw] = useState(false);
+  const [mirrorDraft, setMirrorDraft] = useState(settings.updateMirrorUrl ?? "");
+
+  useEffect(() => {
+    setMirrorDraft(settings.updateMirrorUrl ?? "");
+  }, [settings.updateMirrorUrl]);
+
+  const updateStatusText = (() => {
+    if (!updateState) return `当前版本 v${version}`;
+    switch (updateState.phase) {
+      case "checking":
+        return "正在检查 GitHub 最新版本...";
+      case "upToDate":
+        return `已是最新版本 v${updateState.currentVersion}`;
+      case "available":
+        return updateState.skipped
+          ? `已跳过 v${updateState.latestVersion ?? ""}`
+          : `发现新版本 v${updateState.latestVersion ?? ""}`;
+      case "downloading": {
+        const pct =
+          updateState.totalBytes && updateState.totalBytes > 0
+            ? Math.round((updateState.downloadedBytes / updateState.totalBytes) * 100)
+            : null;
+        return pct !== null
+          ? `正在下载 v${updateState.latestVersion ?? ""}（${pct}%）`
+          : `正在下载 v${updateState.latestVersion ?? ""}...`;
+      }
+      case "ready":
+        return updateState.skipped
+          ? `已跳过 v${updateState.latestVersion ?? ""}（包已就绪）`
+          : `v${updateState.latestVersion ?? ""} 已下载并校验通过`;
+      case "applying":
+        return "正在应用更新...";
+      case "error":
+        return updateState.error ? `检查/下载失败：${updateState.error}` : "检查更新失败";
+      case "idle":
+      default:
+        return `当前版本 v${updateState.currentVersion}`;
+    }
+  })();
+
+  const hasActionableUpdate =
+    !!updateState &&
+    (updateState.phase === "ready" ||
+      updateState.phase === "downloading" ||
+      updateState.phase === "available");
 
   const patch = async (partial: Partial<AppSettings>) => {
     setBusy(true);
@@ -161,6 +224,92 @@ export function SettingsModal({
                 <Download size={14} />
                 从 JSON 文件导入
               </button>
+            </div>
+          </div>
+
+          <div className="field">
+            <label className="field-label">软件更新（GitHub Releases）</label>
+            <div className="settings-row">
+              <div>
+                <div className="settings-label">自动检查并后台下载更新</div>
+                <div className="settings-hint">
+                  启动 5 秒后及每 6 小时检查一次正式版，校验 SHA-256 后提示重启更新
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.autoUpdate ?? true}
+                disabled={busy}
+                onChange={(e) => patch({ autoUpdate: e.target.checked })}
+              />
+            </div>
+
+            <div className="settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+              <div>
+                <div className="settings-label">自定义 GitHub 下载镜像前缀（可选）</div>
+                <div className="settings-hint">
+                  默认留空直连官方（自动跟随当前系统代理）；填写后会前置到下载链接并优先从官方校验哈希
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input
+                  className="input mono"
+                  style={{ flex: 1, fontSize: 12.5 }}
+                  value={mirrorDraft}
+                  placeholder="例如：https://ghproxy.example.com/"
+                  disabled={busy}
+                  onChange={(e) => setMirrorDraft(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy || mirrorDraft.trim() === (settings.updateMirrorUrl ?? "").trim()}
+                  onClick={() => patch({ updateMirrorUrl: mirrorDraft })}
+                >
+                  保存镜像
+                </button>
+              </div>
+            </div>
+
+            <div className="settings-row" style={{ flexWrap: "wrap", gap: 10 }}>
+              <div className="settings-hint" style={{ flex: 1, minWidth: 180, marginTop: 0 }}>
+                {updateStatusText}
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy || updateState?.phase === "checking" || updateState?.phase === "downloading"}
+                  onClick={() => (onCheckForUpdate ? runAction(onCheckForUpdate) : undefined)}
+                >
+                  <RefreshCw size={14} className={updateState?.phase === "checking" ? "spin" : ""} />
+                  立即检查更新
+                </button>
+                {hasActionableUpdate && onOpenUpdateModal && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy}
+                    onClick={() => {
+                      onClose();
+                      onOpenUpdateModal();
+                    }}
+                  >
+                    <ArrowUpCircle size={14} />
+                    查看并更新
+                  </button>
+                )}
+                {settings.skippedUpdateVersion && onClearSkippedUpdate && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={busy}
+                    onClick={() => runAction(onClearSkippedUpdate)}
+                  >
+                    取消跳过
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 

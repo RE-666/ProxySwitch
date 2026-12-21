@@ -49,6 +49,49 @@ export interface AppSettings {
   pollIntervalSecs: number;
   syncEnvVars: boolean;
   uiMode: UiMode;
+  autoUpdate?: boolean;
+  updateMirrorUrl?: string;
+  skippedUpdateVersion?: string | null;
+}
+
+export type UpdatePhase =
+  | "idle"
+  | "checking"
+  | "upToDate"
+  | "available"
+  | "downloading"
+  | "ready"
+  | "applying"
+  | "error";
+
+export type InstallKind =
+  | "windowsPortable"
+  | "windowsNsis"
+  | "macosDmg"
+  | "linuxAppImage"
+  | "linuxDeb"
+  | "manualOnly";
+
+export interface UpdateState {
+  phase: UpdatePhase;
+  currentVersion: string;
+  latestVersion?: string | null;
+  releaseUrl?: string | null;
+  releaseNotes?: string | null;
+  publishedAt?: string | null;
+  assetName?: string | null;
+  installKind: InstallKind;
+  downloadedBytes: number;
+  totalBytes?: number | null;
+  downloadedPath?: string | null;
+  sha256Verified: boolean;
+  sha256?: string | null;
+  sha256FromMirror: boolean;
+  usedMirror: boolean;
+  skipped: boolean;
+  lastCheckedAt?: number | null;
+  error?: string | null;
+  actionHint?: string | null;
 }
 
 export interface AppConfig {

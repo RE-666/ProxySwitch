@@ -16,6 +16,7 @@ mod settings_commands;
 mod simple_mode;
 mod state;
 mod tray_actions;
+mod updater;
 
 use config_store::load_or_init_config;
 use env_win::sync_env_with_system;
@@ -71,6 +72,8 @@ pub fn run() {
                 last_snapshot: Some(initial_snapshot.clone()),
             }));
 
+            app.manage(updater::UpdateManager::new());
+
             let _tray = TrayIconBuilder::with_id(MAIN_TRAY_ID)
                 .icon(build_tray_icon(TrayVisualState::Direct))
                 .tooltip("ProxySwitch - 系统代理快切")
@@ -99,6 +102,7 @@ pub fn run() {
             }
 
             spawn_background_poller(app.handle().clone());
+            updater::spawn_update_scheduler(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -132,6 +136,12 @@ pub fn run() {
             import_export::scan_vpns,
             import_export::import_discovered_profiles,
             commands::quit_app,
+            updater::get_update_state,
+            updater::check_for_update,
+            updater::download_update_now,
+            updater::install_downloaded_update,
+            updater::skip_update_version,
+            updater::open_update_release_page,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ProxySwitch");

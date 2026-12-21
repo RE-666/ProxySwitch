@@ -405,4 +405,38 @@ mod tests {
 
         let _ = fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn v021_config_defaults_updater_settings_without_version_bump() {
+        let raw = r#"{
+            "version": 1,
+            "lastAppliedProfileId": "direct",
+            "profiles": [],
+            "settings": {
+                "theme": "dark",
+                "minimizeToTray": true,
+                "autoStart": false,
+                "startMinimized": true,
+                "pollIntervalSecs": 3,
+                "syncEnvVars": true,
+                "uiMode": "simple"
+            }
+        }"#;
+        let cfg: AppConfig = serde_json::from_str(raw).unwrap();
+        assert_eq!(cfg.version, 1);
+        assert!(cfg.settings.auto_update);
+        assert_eq!(cfg.settings.update_mirror_url, "");
+        assert_eq!(cfg.settings.skipped_update_version, None);
+
+        let dir = std::env::temp_dir().join(format!("proxyswitch_cfg_v030_{}", Uuid::new_v4()));
+        let path = dir.join("config.json");
+        save_config(&path, &cfg).unwrap();
+        let reloaded: AppConfig =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(reloaded.version, 1);
+        assert!(reloaded.settings.auto_update);
+        assert_eq!(reloaded.settings.update_mirror_url, "");
+        assert_eq!(reloaded.settings.skipped_update_version, None);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

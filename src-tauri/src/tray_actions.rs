@@ -9,7 +9,7 @@ use crate::{
     AppRuntimeState,
 };
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub(crate) fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -25,6 +25,9 @@ pub(crate) fn handle_menu(app: &AppHandle, id: &str) {
         let _ = apply_profile_internal(app, state.inner(), profile_id);
     } else if id == "show" {
         show_main_window(app);
+    } else if id == "open_update" {
+        show_main_window(app);
+        let _ = app.emit("open-update-modal", ());
     } else if id == "refresh" {
         let app_handle = app.clone();
         std::thread::spawn(move || {

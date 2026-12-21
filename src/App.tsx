@@ -10,6 +10,7 @@ import { SimpleModeView } from "./components/SimpleModeView";
 import { StatusHero } from "./components/StatusHero";
 import { ToastStack } from "./components/Toast";
 import { Topbar } from "./components/Topbar";
+import { UpdateModal } from "./components/UpdateModal";
 import { formatProfileEndpoint } from "./types";
 
 export default function App() {
@@ -26,6 +27,9 @@ export default function App() {
     handleUpdateSettings, handleToggleEnvSync, handleSyncEnvNow,
     handleClearEnvVars, handleExport, handleImport,
     handleImportDiscovered,
+    updateState, showUpdateModal, setShowUpdateModal,
+    handleCheckForUpdate, handleDownloadUpdate, handleInstallUpdate,
+    handleSkipUpdate, handleClearSkippedUpdate, handleOpenReleasePage,
   } = useProxySwitch();
 
   if (!snapshot) {
@@ -45,9 +49,11 @@ export default function App() {
       <Topbar
         uiMode={snapshot.config.settings.uiMode}
         busy={busy}
+        updateState={updateState}
         onSwitchUiMode={handleSwitchUiMode}
         onRefreshOrReconcile={isSimpleMode ? handleReconcileSimpleNow : refreshSnapshot}
         onOpenSettings={() => setShowSettingsModal(true)}
+        onOpenUpdateModal={() => setShowUpdateModal(true)}
       />
 
       {isSimpleMode ? (
@@ -194,13 +200,30 @@ export default function App() {
       {showSettingsModal && (
         <SettingsModal
           snapshot={snapshot}
+          updateState={updateState}
           onClose={() => setShowSettingsModal(false)}
           onUpdateSettings={handleUpdateSettings}
           onSyncEnvNow={handleSyncEnvNow}
           onClearEnvVars={handleClearEnvVars}
           onExport={handleExport}
           onImport={handleImport}
+          onCheckForUpdate={handleCheckForUpdate}
+          onOpenUpdateModal={() => setShowUpdateModal(true)}
+          onClearSkippedUpdate={handleClearSkippedUpdate}
           onQuit={() => quitApp()}
+        />
+      )}
+
+      {showUpdateModal && updateState && (
+        <UpdateModal
+          updateState={updateState}
+          onClose={() => setShowUpdateModal(false)}
+          onCheckNow={handleCheckForUpdate}
+          onDownloadNow={handleDownloadUpdate}
+          onInstallNow={handleInstallUpdate}
+          onSkipVersion={handleSkipUpdate}
+          onClearSkip={handleClearSkippedUpdate}
+          onOpenReleasePage={handleOpenReleasePage}
         />
       )}
 

@@ -1,8 +1,9 @@
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::models::{AppSnapshot, PortProbeStatus, ProxyMode, UiMode};
+use crate::updater::{UpdateManager, UpdatePhase};
 
 pub const MAIN_TRAY_ID: &str = "main-tray";
 
@@ -206,6 +207,27 @@ pub fn rebuild_tray(app: &AppHandle, snapshot: &AppSnapshot) -> Result<(), Strin
         .map_err(|e| format!("创建托盘菜单失败: {}", e))?;
 
     let mut builder = MenuBuilder::new(app).item(&header).separator();
+
+    if let Some(mgr) = app.try_state::<UpdateManager>() {
+        let u = mgr.snapshot();
+        if !u.skipped {
+            let update_label = match (u.phase, u.latest_version.as_deref()) {
+                (UpdatePhase::Ready, Some(ver)) => {
+                    Some(format!("发现新版本 v{}（已下载，点击更新）", ver))
+                }
+                (UpdatePhase::Available, Some(ver)) => {
+                    Some(format!("发现新版本 v{}（点击查看）", ver))
+                }
+                _ => None,
+            };
+            if let Some(label) = update_label {
+                let update_item = MenuItemBuilder::with_id("open_update", label)
+                    .build(app)
+                    .map_err(|e| format!("创建更新菜单项失败: {}", e))?;
+                builder = builder.item(&update_item).separator();
+            }
+        }
+    }
 
     for profile in &snapshot.config.profiles {
         let is_active = snapshot.matched_profile_id.as_deref() == Some(profile.id.as_str());

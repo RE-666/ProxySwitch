@@ -3,7 +3,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0ea5e9.svg)](#)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8DB.svg)](https://v2.tauri.app/)
 [![React](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev/)
-[![Version](https://img.shields.io/badge/Version-0.2.1-10b981.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-0.3.0-10b981.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 面向 **Windows / macOS / Linux** 的轻量级系统代理与 VPN 端口快切工具，基于 **Tauri 2 (Rust) + React 19 + TypeScript + Vite** 构建。
@@ -24,6 +24,9 @@
 - **同内核软件级身份识别**
   - 基于端口监听 PID（Windows `GetExtendedTcpTable`、macOS `lsof`、Linux `/proc/net/tcp*`）回溯进程树宿主 GUI，结合 PE / `.app` `Info.plist` / 安装路径精准区分共享同一内核的不同客户端。
   - 同端口被其他软件占用时明确提示 `occupiedByOther`，不会误判为目标客户端在线。
+- **GitHub Releases 自动更新与校验**
+  - 启动 5 秒后及每 6 小时自动检查正式版更新（自动跟随实时系统代理，支持在设置中配置可选的下载镜像前缀），后台流式下载并强制校验 `SHA256SUMS.txt` 后提醒用户点击确认。
+  - Windows 便携版 / Linux AppImage 支持原地备份替换并重启；Windows NSIS 自动拉起安装程序；macOS / Linux `.deb` 校验后打开安装包或下载目录。
 - **真实图标与系统集成**
   - Windows 从 `.exe` 实时提取并有界缓存真实图标（不写入配置文件）；macOS / Linux 优雅回退为首字母徽章。
   - 提供动态状态托盘图标、托盘右键快速切换菜单、关闭最小化到托盘与三端原生开机静默自启动（`--minimized`）。
@@ -60,7 +63,7 @@
 - **全平台**：Node.js 20+、Rust Stable
 - **Windows**：Visual Studio Build Tools（`vcvars64.bat`）
 - **macOS**：Xcode Command Line Tools（`xcode-select --install`）
-- **Linux (Ubuntu/Debian)**：`libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`
+- **Linux (Ubuntu/Debian)**：`libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev pkg-config`
 
 ### 常用命令 & 云端多平台打包
 
@@ -92,7 +95,7 @@ npm run build:installer
 
 ## 文档索引
 
-- **开发与架构文档**：[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)（架构图、模块职责、17 个 IPC 命令契约、进程识别与缓存机制、二次开发指南）
+- **开发与架构文档**：[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)（架构图、模块职责、23 个 IPC 命令契约、进程识别与缓存机制、二次开发指南）
 - **AI / 快速导航**：[AGENTS.md](AGENTS.md)
 - **更新记录**：[CHANGELOG.md](CHANGELOG.md)
 - **版本管理规范**：[VERSIONING.md](VERSIONING.md)

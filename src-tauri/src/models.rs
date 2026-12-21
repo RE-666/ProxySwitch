@@ -105,6 +105,12 @@ pub struct AppSettings {
     pub sync_env_vars: bool,
     #[serde(default)]
     pub ui_mode: UiMode,
+    #[serde(default = "default_true")]
+    pub auto_update: bool,
+    #[serde(default)]
+    pub update_mirror_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_update_version: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -117,6 +123,9 @@ impl Default for AppSettings {
             poll_interval_secs: 3,
             sync_env_vars: true,
             ui_mode: UiMode::Simple,
+            auto_update: true,
+            update_mirror_url: String::new(),
+            skipped_update_version: None,
         }
     }
 }

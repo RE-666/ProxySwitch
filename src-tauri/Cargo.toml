@@ -1,6 +1,6 @@
 [package]
 name = "proxy_switch"
-version = "0.2.1"
+version = "0.3.0"
 description = "Fast Windows System Proxy switcher with port monitoring and tray control"
 authors = ["ProxySwitch"]
 edition = "2021"
@@ -25,6 +25,8 @@ rfd = "0.15"
 uuid = { version = "1", features = ["v4"] }
 png = "0.18"
 base64 = "0.21"
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "socks"] }
+sha2 = "0.11"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

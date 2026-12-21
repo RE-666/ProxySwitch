@@ -32,6 +32,7 @@ pub(crate) fn publish_snapshot(app: &AppHandle, snapshot: &AppSnapshot) {
         if current {
             let _ = rebuild_tray(&app_handle, &snap);
             let _ = app_handle.emit("state-updated", &snap);
+            crate::updater::notify_proxy_state(&app_handle, snap.system_state.effective_mode);
         }
     });
 }

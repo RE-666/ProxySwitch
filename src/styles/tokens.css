@@ -151,6 +151,40 @@ body,
   flex-shrink: 0;
 }
 
+.update-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.update-pill.ready {
+  background: var(--emerald-soft);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: var(--emerald);
+}
+
+.update-pill.available,
+.update-pill.downloading {
+  background: var(--primary-soft, rgba(14, 165, 233, 0.14));
+  border-color: rgba(14, 165, 233, 0.35);
+  color: var(--primary);
+}
+
+.update-pill:hover {
+  filter: brightness(0.95);
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;

@@ -8,7 +8,7 @@ Windows / macOS / Linux · Tauri 2 / Rust · React 19 / TypeScript / Vite（云�
 
 | 需求 | 主要入口 |
 | --- | --- |
-| 启动、单实例、关窗行为、17 个命令注册 | main.rs、lib.rs |
+| 启动、单实例、关窗行为、23 个命令注册 | main.rs、lib.rs |
 | 内存配置、巡检失效、模式确认 | state.rs |
 | 构建快照、手动切换、发布托盘与 UI 更新 | runtime.rs |
 | 巡检定时与唤醒后读取模式 | poller.rs |
@@ -29,13 +29,14 @@ Windows / macOS / Linux · Tauri 2 / Rust · React 19 / TypeScript / Vite（云�
 | 同轮监听端口和 PID 归属 | vpn_scanner/mod.rs、listeners.rs |
 | 协议探测与配置扫描 | vpn_scanner/probe.rs、config_files.rs |
 | 结果合并、去重、生成预设 | vpn_scanner/assemble.rs、profiles.rs |
+| GitHub Releases 自动更新、SHA-256 校验、镜像与平台应用 | updater/mod.rs、version.rs、network.rs、install.rs |
 
 前端以 src/ 为起点。
 
 - App.tsx 管布局和弹窗。components/Topbar.tsx 管共享三段式顶栏与居中的模式切换器。hooks/useProxySwitch.ts 管订阅、主题、搜索、发现和提示队列。hooks/useProxyActions.ts 管命令调用和反馈。
 - api.ts 与 types.ts 对应后端命令和数据结构。协议名称由 protocolLabel 给出。
 - components/StatusHero.tsx、SimpleModeView.tsx 和 EnvStatusStrip.tsx 展示两种模式与环境变量状态。
-- ProfileCard.tsx、ProfileModal.tsx、ScanVpnModal.tsx 管预设和发现。SettingsModal.tsx 显示版本，AppIconBadge.tsx 和 Toast.tsx 显示图标与提示。
+- ProfileCard.tsx、ProfileModal.tsx、ScanVpnModal.tsx 管预设和发现。SettingsModal.tsx 显示版本与更新设置，UpdateModal.tsx 管更新确认与进度，AppIconBadge.tsx 和 Toast.tsx 显示图标与提示。
 - styles.css 按原顺序导入 styles/ 下 tokens、layout、modals、feedback-scan、simple-mode 五个样式表，调整层叠顺序前复测主题。
 
 ## 运行约束
