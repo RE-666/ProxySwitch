@@ -289,10 +289,10 @@ pub fn rebuild_tray(app: &AppHandle, snapshot: &AppSnapshot) -> Result<(), Strin
         .build(app)
         .map_err(|e| format!("创建打开菜单项失败: {}", e))?;
     let simple_mode_item =
-        CheckMenuItemBuilder::with_id("toggle_simple_mode", "傻瓜模式（自动适配 VPN）")
+        CheckMenuItemBuilder::with_id("toggle_simple_mode", "简易模式（自动适配 VPN）")
             .checked(snapshot.config.settings.ui_mode == UiMode::Simple)
             .build(app)
-            .map_err(|e| format!("创建傻瓜模式菜单项失败: {}", e))?;
+            .map_err(|e| format!("创建简易模式菜单项失败: {}", e))?;
     let env_sync_item = CheckMenuItemBuilder::with_id("toggle_env_sync", "自动同步环境变量")
         .checked(snapshot.config.settings.sync_env_vars)
         .build(app)

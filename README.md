@@ -3,7 +3,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0ea5e9.svg)](#)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8DB.svg)](https://v2.tauri.app/)
 [![React](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev/)
-[![Version](https://img.shields.io/badge/Version-0.3.0-10b981.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-0.3.1-10b981.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 面向 **Windows / macOS / Linux** 的轻量级系统代理与 VPN 端口快切工具，基于 **Tauri 2 (Rust) + React 19 + TypeScript + Vite** 构建。
@@ -15,7 +15,7 @@
 ## 核心特性
 
 - **双界面模式**
-  - **傻瓜模式（默认守护）**：后台周期性探测本机运行中的代理/VPN 客户端，启动即自动切入、多客户端一键切换、全部退出后自动切回直连，避免残留代理导致断网。
+  - **简易模式（默认守护）**：后台周期性探测本机运行中的代理/VPN 客户端，启动即自动切入、多客户端一键切换、全部退出后自动切回直连，避免残留代理导致断网。
   - **标准模式（完整管理）**：支持直连、手动统一代理、手动分协议代理（HTTP / HTTPS / SOCKS）与 PAC 模式切换，支持系统代理捕获、端口扫描与 JSON 导入导出。
 - **跨平台系统代理与环境变量自动联动**
   - **Windows**：写入 `Internet Settings` 注册表并通知 WinINet，同步 `HKCU\Environment` 环境变量并清理 `ALL_PROXY` / 小写重复项。

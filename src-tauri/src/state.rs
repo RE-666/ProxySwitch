@@ -17,7 +17,7 @@ impl AppRuntimeState {
 
     pub(crate) fn begin_scan(&mut self) -> Result<u64, String> {
         if self.config.settings.ui_mode != UiMode::Simple {
-            return Err("已退出傻瓜模式".into());
+            return Err("已退出简易模式".into());
         }
         self.invalidate_scans();
         Ok(self.revision)

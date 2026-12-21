@@ -105,7 +105,7 @@ export function SimpleModeView({
             )}
             <div style={{ minWidth: 0 }}>
               <div className="hero-kicker">
-                <span className="badge badge-primary">傻瓜模式 · 自动守护</span>
+                <span className="badge badge-primary">简易模式 · 自动守护</span>
                 {hasRunning ? (
                   <span className="badge badge-emerald">
                     <span className="dot online" />

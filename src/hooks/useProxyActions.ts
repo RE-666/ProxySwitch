@@ -60,7 +60,7 @@ export function useProxyActions({ snapshot, setSnapshot, setBusy, pushToast, res
       setSnapshot(nextSnap);
       pushToast(
         mode === "simple" ? "success" : "info",
-        mode === "simple" ? "已切换到傻瓜模式" : "已切换到标准模式",
+        mode === "simple" ? "已切换到简易模式" : "已切换到标准模式",
         mode === "simple"
           ? "将自动检测运行中的 VPN 并同步系统代理与环境变量"
           : "已恢复完整预设管理界面"

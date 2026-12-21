@@ -1,6 +1,6 @@
 # ProxySwitch 开发文档
 
-本文档面向参与 `ProxySwitch` 二次开发、架构理解与构建发版的开发者，内容基于当前代码库（`v0.3.0`，支持 **Windows / macOS / Linux**）实际实现编写。日常快速定位文件与 AI 协作约定另见 [AGENTS.md](../AGENTS.md)。
+本文档面向参与 `ProxySwitch` 二次开发、架构理解与构建发版的开发者，内容基于当前代码库（`v0.3.1`，支持 **Windows / macOS / Linux**）实际实现编写。日常快速定位文件与 AI 协作约定另见 [AGENTS.md](../AGENTS.md)。
 
 ---
 
@@ -61,10 +61,10 @@ flowchart TD
 | `main.rs` / `lib.rs` | 二进制入口、单实例插件、启动初始化（支持 `--minimized`）、托盘创建、关窗最小化拦截及 23 个 IPC 命令注册 |
 | `state.rs` | `AppRuntimeState` 内存状态、配置路径、手动变更使旧巡检失效的 `revision` 票据机制（`invalidate_scans` / `begin_scan` / `check_scan`） |
 | `runtime.rs` | 快照构建（`build_snapshot` / `build_snapshot_with_owners`）、统一广播 `publish_snapshot`、预设应用流水线与环境变量联动 |
-| `poller.rs` | 后台巡检线程 `spawn_background_poller`（按 `poll_interval_secs` 1–30s 休眠轮询，傻瓜模式触发自动适配，标准模式同步环境变量与状态） |
-| `simple_mode.rs` / `simple_mode_tests.rs` | 傻瓜模式自动选择目标算法、单轮扫描协调、历史启动器误绑定预设的原地自动修复 |
+| `poller.rs` | 后台巡检线程 `spawn_background_poller`（按 `poll_interval_secs` 1–30s 休眠轮询，简易模式触发自动适配，标准模式同步环境变量与状态） |
+| `simple_mode.rs` / `simple_mode_tests.rs` | 简易模式自动选择目标算法、单轮扫描协调、历史启动器误绑定预设的原地自动修复 |
 | `commands.rs` | 预设 CRUD、获取快照、系统配置捕获、手动端口探测、退出软件 |
-| `settings_commands.rs` | 设置更新（含开机自启动）、UI 模式切换、傻瓜模式立即检测、环境变量立即同步与清空 |
+| `settings_commands.rs` | 设置更新（含开机自启动）、UI 模式切换、简易模式立即检测、环境变量立即同步与清空 |
 | `import_export.rs` | JSON 预设导入/导出文件对话框、`scan_vpns` 扫描、导入已发现 VPN |
 | `models.rs` | 前后端共享模型定义（`AppConfig`、`ProxyProfile`、`AppSnapshot`、`ActiveProxyOwner`、`RunningVpnInfo` 等）与端点显示格式化 |
 | `config_store.rs` | 配置文件读取/初始化/原子写入、旧标识 `com.proxyswitch.app` 自动迁移、`ExportBundle` 导入合并 |
@@ -88,7 +88,7 @@ flowchart TD
 | `components/Topbar.tsx` | 共享三段式 Grid 顶栏（左品牌 · 正中固定 `ModeSwitcher` · 右侧检测/刷新与设置） |
 | `components/EnvStatusStrip.tsx` | `ModeSwitcher` 按钮组、环境变量摘要条与不一致警告条 |
 | `components/StatusHero.tsx` | 标准模式顶部状态卡（当前流量归属、端口监听/占用警告、快速切回直连） |
-| `components/SimpleModeView.tsx` | 傻瓜模式主视图（自动守护状态卡、运行中 VPN 列表与一键切换） |
+| `components/SimpleModeView.tsx` | 简易模式主视图（自动守护状态卡、运行中 VPN 列表与一键切换） |
 | `components/ProfileCard.tsx` | 标准模式预设卡片（显示真实图标、内核标识、监听状态与操作按钮） |
 | `components/ProfileModal.tsx` | 新建/编辑预设弹窗（直连/手动统一/手动分协议/PAC 与绕过列表） |
 | `components/ScanVpnModal.tsx` | 扫描本机运行中 VPN 与本地配置文件端口弹窗 |
@@ -113,8 +113,8 @@ flowchart TD
 | `import_from_system` | `name?: string \| null` | `AppSnapshot` | `commands.rs` | 捕获当前 Windows 系统代理另存为预设 |
 | `test_profile_ports` | `profile: ProxyProfile` | `ProfileStatus` | `commands.rs` | 立即探测指定预设的端口监听与归属状态 |
 | `update_settings` | `settings: AppSettings` | `AppSnapshot` | `settings_commands.rs` | 保存应用设置并同步开机自启动注册表项 |
-| `set_ui_mode` | `mode: UiMode` | `AppSnapshot` | `settings_commands.rs` | 在 `simple`（傻瓜模式）与 `standard`（标准模式）间切换 |
-| `reconcile_simple_now` | 无 | `AppSnapshot` | `settings_commands.rs` | 傻瓜模式下立即执行一次扫描并自动对齐系统代理 |
+| `set_ui_mode` | `mode: UiMode` | `AppSnapshot` | `settings_commands.rs` | 在 `simple`（简易模式）与 `standard`（标准模式）间切换 |
+| `reconcile_simple_now` | 无 | `AppSnapshot` | `settings_commands.rs` | 简易模式下立即执行一次扫描并自动对齐系统代理 |
 | `sync_env_now` | 无 | `AppSnapshot` | `settings_commands.rs` | 立即按当前系统代理同步用户级环境变量 |
 | `clear_env_vars` | 无 | `AppSnapshot` | `settings_commands.rs` | 清空用户级代理环境变量（含残留 `ALL_PROXY` 与小写项） |
 | `export_profiles_dialog` | 无 | `string \| null` | `import_export.rs` | 弹出保存对话框并导出预设 JSON |
@@ -143,7 +143,7 @@ flowchart TD
 
 - 端口探测与进程枚举耗时较长，因此 `simple_mode.rs` 在**锁外**基于配置副本执行扫描，避免阻塞 UI 响应与托盘事件。
 - 每次自动扫描开始前调用 `begin_scan()` 获取递增的 `revision` 票据；提交结果前持锁调用 `check_scan(ticket)` 核对当前仍处于 `UiMode::Simple` 且 `revision` 未失效。
-- 任何用户手动操作（切换预设、改配置、切出傻瓜模式、托盘操作）都会先调用 `invalidate_scans()` 递增 `revision`，确保在途的旧自动扫描结果被安全丢弃。
+- 任何用户手动操作（切换预设、改配置、切出简易模式、托盘操作）都会先调用 `invalidate_scans()` 递增 `revision`，确保在途的旧自动扫描结果被安全丢弃。
 
 ### 5.2 同内核软件级身份识别与图标缓存（`app_identity/`）
 
@@ -154,7 +154,7 @@ flowchart TD
 
 ### 5.3 单轮扫描复用与端口占用判定
 
-- 傻瓜模式单轮巡检通过 `vpn_scanner::scan_vpns_with_owners` 在同一轮内完成「本地监听枚举 + 进程快照归属 + 预设批量探测」，同 PID 多端口不重复解析进程信息。
+- 简易模式单轮巡检通过 `vpn_scanner::scan_vpns_with_owners` 在同一轮内完成「本地监听枚举 + 进程快照归属 + 预设批量探测」，同 PID 多端口不重复解析进程信息。
 - 当预设已绑定 `appIdentity` 时，若目标端口被同端口的另一款软件进程占用，状态会被标记为 `occupiedByOther` 并附带 `occupiedByName`，在界面上给出明确的切换/关闭占用提示，而不是错误当作目标软件在线。
 
 ### 5.4 系统代理、环境变量与配置文件

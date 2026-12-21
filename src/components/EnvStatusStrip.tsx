@@ -19,7 +19,7 @@ export function ModeSwitcher({ uiMode, busy, onSwitch }: ModeSwitcherProps) {
         }}
         title="自动检测运行中的 VPN 并同步系统代理与环境变量"
       >
-        傻瓜模式
+        简易模式
       </button>
       <button
         type="button"

@@ -76,7 +76,7 @@ pub(crate) async fn set_ui_mode(
             reconcile_simple_mode(st.inner())
         })
         .await
-        .map_err(|e| format!("切换到傻瓜模式失败: {}", e))??
+        .map_err(|e| format!("切换到简易模式失败: {}", e))??
     } else {
         let mut guard = state.lock().map_err(|_| "状态锁异常".to_string())?;
         let running_vpns = cached_running_vpns(&guard);

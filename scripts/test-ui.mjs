@@ -31,14 +31,14 @@ try {
     uiMode: "simple", busy: false, onSwitchUiMode: () => {}, onRefreshOrReconcile: () => {}, onOpenSettings: () => {},
   }));
   assert(simpleTopbar.includes("topbar-center") && simpleTopbar.includes("mode-switcher"));
-  assert(simpleTopbar.includes("傻瓜模式") && simpleTopbar.includes("标准模式"));
+  assert(simpleTopbar.includes("简易模式") && simpleTopbar.includes("标准模式"));
   assert(simpleTopbar.includes("立即检测") && simpleTopbar.includes("设置"));
   assert(!simpleTopbar.includes("新建预设"));
   const standardTopbar = renderToStaticMarkup(createElement(Topbar, {
     uiMode: "standard", busy: false, onSwitchUiMode: () => {}, onRefreshOrReconcile: () => {}, onOpenSettings: () => {},
   }));
   assert(standardTopbar.includes("topbar-center") && standardTopbar.includes("mode-switcher"));
-  assert(standardTopbar.includes("傻瓜模式") && standardTopbar.includes("标准模式"));
+  assert(standardTopbar.includes("简易模式") && standardTopbar.includes("标准模式"));
   assert(standardTopbar.includes("刷新") && standardTopbar.includes("设置"));
   assert(!standardTopbar.includes("新建预设") && !standardTopbar.includes("扫描 VPN"));
   const readyUpdate = {

@@ -45,7 +45,7 @@ export function Topbar({
           <div className="brand-title">ProxySwitch</div>
           <div className="brand-sub">
             {isSimple
-              ? "傻瓜模式 · 自动识别 VPN 并同步环境变量"
+              ? "简易模式 · 自动识别 VPN 并同步环境变量"
               : "Windows 系统代理与 VPN 端口快切"}
           </div>
         </div>
