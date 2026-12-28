@@ -89,7 +89,7 @@ npm run build:installer
 ```
 
 > - 推送 `main`、推送 `v*` 标签或手动触发 GitHub Actions [release.yml](.github/workflows/release.yml) 会自动在云端同时构建 **macOS (`aarch64` / `x64` `.dmg`)**、**Linux (`x64` `.deb` / `.AppImage`)** 与 **Windows (`x64` NSIS / `.exe`)**。
-> - Windows PowerShell 若限制 `npm.ps1` 执行，请改用 `npm.cmd`。
+> - PowerShell 7 (pwsh) 若限制 `npm.ps1` 执行，请改用 `npm.cmd`。
 
 ---
 

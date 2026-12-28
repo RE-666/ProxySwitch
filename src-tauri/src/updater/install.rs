@@ -124,11 +124,37 @@ fn copy_to_downloads_or_keep(staged_path: &Path) -> PathBuf {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+const WINDOWS_POWERSHELL_EXES: [&str; 2] = ["pwsh.exe", "powershell.exe"];
+
 #[cfg(target_os = "windows")]
-fn apply_windows_portable(downloaded_path: &Path) -> Result<ApplyOutcome, String> {
+fn spawn_windows_powershell<F>(configure: F) -> std::io::Result<std::process::Child>
+where
+    F: Fn(&mut std::process::Command),
+{
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+    let mut last_err = None;
+    for exe in WINDOWS_POWERSHELL_EXES {
+        let mut cmd = std::process::Command::new(exe);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        configure(&mut cmd);
+        match cmd.spawn() {
+            Ok(child) => return Ok(child),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "No PowerShell executable (pwsh.exe / powershell.exe) found",
+        )
+    }))
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_portable(downloaded_path: &Path) -> Result<ApplyOutcome, String> {
     let current_exe =
         std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {}", e))?;
     let backup_exe = current_exe.with_extension("exe.bak");
@@ -197,9 +223,8 @@ try {
     std::fs::write(&script_path, bytes)
         .map_err(|e| format!("写入更新脚本失败: {}", e))?;
 
-    std::process::Command::new("powershell.exe")
-        .creation_flags(CREATE_NO_WINDOW)
-        .args([
+    spawn_windows_powershell(|cmd| {
+        cmd.args([
             "-NoProfile",
             "-NonInteractive",
             "-WindowStyle",
@@ -214,31 +239,27 @@ try {
         .arg("-StagedExe")
         .arg(downloaded_path)
         .arg("-BackupExe")
-        .arg(&backup_exe)
-        .spawn()
-        .map_err(|e| format!("启动更新替换脚本失败: {}", e))?;
+        .arg(&backup_exe);
+    })
+    .map_err(|e| format!("启动更新替换脚本失败: {}", e))?;
 
     Ok(ApplyOutcome::ExitApp)
 }
 
 #[cfg(target_os = "windows")]
 fn apply_windows_nsis(downloaded_path: &Path) -> Result<ApplyOutcome, String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    std::process::Command::new("powershell.exe")
-        .creation_flags(CREATE_NO_WINDOW)
-        .env("PROXYSWITCH_INSTALLER_PATH", downloaded_path)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            "Start-Process -FilePath $env:PROXYSWITCH_INSTALLER_PATH",
-        ])
-        .spawn()
-        .map_err(|e| format!("启动安装程序失败: {}", e))?;
+    spawn_windows_powershell(|cmd| {
+        cmd.env("PROXYSWITCH_INSTALLER_PATH", downloaded_path)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "Start-Process -FilePath $env:PROXYSWITCH_INSTALLER_PATH",
+            ]);
+    })
+    .map_err(|e| format!("启动安装程序失败: {}", e))?;
 
     Ok(ApplyOutcome::ExitApp)
 }
@@ -346,21 +367,17 @@ pub fn open_external_url(url: &str) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("powershell.exe")
-            .creation_flags(CREATE_NO_WINDOW)
-            .env("PROXYSWITCH_OPEN_URL", &safe_url)
-            .args([
+        spawn_windows_powershell(|cmd| {
+            cmd.env("PROXYSWITCH_OPEN_URL", &safe_url).args([
                 "-NoProfile",
                 "-NonInteractive",
                 "-WindowStyle",
                 "Hidden",
                 "-Command",
                 "Start-Process -FilePath $env:PROXYSWITCH_OPEN_URL",
-            ])
-            .spawn()
-            .map_err(|e| format!("打开浏览器失败: {}", e))?;
+            ]);
+        })
+        .map_err(|e| format!("打开浏览器失败: {}", e))?;
         return Ok(());
     }
 
@@ -392,6 +409,11 @@ pub fn open_external_url(url: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefers_pwsh_before_windows_powershell_fallback() {
+        assert_eq!(WINDOWS_POWERSHELL_EXES, ["pwsh.exe", "powershell.exe"]);
+    }
 
     #[test]
     fn maps_expected_asset_names_for_all_install_kinds() {

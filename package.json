@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "tauri": "tauri",
-    "build:installer": "powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1",
+    "build:installer": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1",
     "check:version": "node scripts/check-version.mjs",
     "prebuild:installer": "npm run check:version",
     "clean:rust": "cargo clean --manifest-path src-tauri/Cargo.toml",

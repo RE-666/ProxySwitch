@@ -7,7 +7,7 @@
 ## 1. 开发环境与前置依赖
 
 - **支持平台**：Windows 10/11 (x64)、macOS (Apple Silicon `aarch64` & Intel `x86_64`)、Linux (x64)
-- **Node.js**：20 LTS 或更高版本（Windows PowerShell 若默认禁止脚本策略，请使用 `npm.cmd` 或 `cmd.exe` 执行命令）
+- **Node.js**：20 LTS 或更高版本（PowerShell 7 (pwsh) 若默认禁止脚本策略，请使用 `npm.cmd` 或 `cmd.exe` 执行命令）
 - **Rust 工具链**：Stable（项目含 `Cargo.lock`，建议使用 `--locked` 构建和测试）
 - **平台系统依赖**：
   - **Windows**：Visual Studio Build Tools（`vcvars64.bat`）+ Microsoft Edge WebView2 Runtime
