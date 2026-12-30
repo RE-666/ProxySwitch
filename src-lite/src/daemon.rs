@@ -12,9 +12,11 @@ use crate::ui_host::{trim_process_memory, UiHost};
 #[cfg(target_os = "windows")]
 mod platform {
     use super::*;
+    use std::collections::VecDeque;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::Mutex;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -147,10 +149,21 @@ mod platform {
         let init_update = controller.get_update_state();
         let tray = create_tray(&initial_snapshot, Some(&init_update))?;
 
-        TrayIconEvent::set_event_handler(Some(|_event| {
+        let tray_queue: Arc<Mutex<VecDeque<TrayIconEvent>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let menu_queue: Arc<Mutex<VecDeque<MenuEvent>>> = Arc::new(Mutex::new(VecDeque::new()));
+
+        let tray_queue_cb = Arc::clone(&tray_queue);
+        TrayIconEvent::set_event_handler(Some(move |event| {
+            if let Ok(mut q) = tray_queue_cb.lock() {
+                q.push_back(event);
+            }
             post(WM_TRAY_ICON_EVENT);
         }));
-        MenuEvent::set_event_handler(Some(Arc::new(|_event| {
+        let menu_queue_cb = Arc::clone(&menu_queue);
+        MenuEvent::set_event_handler(Some(Arc::new(move |event| {
+            if let Ok(mut q) = menu_queue_cb.lock() {
+                q.push_back(event);
+            }
             post(WM_TRAY_MENU_EVENT);
         })));
 
@@ -179,7 +192,11 @@ mod platform {
                         let _ = ui_host.open_or_focus(&controller, true);
                     }
                     WM_TRAY_ICON_EVENT => {
-                        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+                        let events: Vec<TrayIconEvent> = tray_queue
+                            .lock()
+                            .map(|mut q| q.drain(..).collect())
+                            .unwrap_or_default();
+                        for event in events {
                             if matches!(
                                 event,
                                 TrayIconEvent::Click {
@@ -193,7 +210,11 @@ mod platform {
                         }
                     }
                     WM_TRAY_MENU_EVENT => {
-                        while let Ok(event) = MenuEvent::receiver().try_recv() {
+                        let events: Vec<MenuEvent> = menu_queue
+                            .lock()
+                            .map(|mut q| q.drain(..).collect())
+                            .unwrap_or_default();
+                        for event in events {
                             controller.handle_tray_action(event.id().as_ref());
                         }
                     }
@@ -213,6 +234,8 @@ mod platform {
 
         drop(tray);
         ui_host.close_and_wait();
+        drop(_instance_guard);
+        rt.shutdown_background();
         Ok(())
     }
 }
@@ -227,8 +250,8 @@ mod platform {
         RebuildTray,
         ShowUi,
         OpenUpdateUi,
-        TrayClick,
-        MenuClick,
+        TrayClick(TrayIconEvent),
+        MenuClick(MenuEvent),
         Quit,
     }
 
@@ -290,12 +313,12 @@ mod platform {
         let tray = create_tray(&initial_snapshot, Some(&init_update))?;
 
         let proxy_tray = event_loop.create_proxy();
-        TrayIconEvent::set_event_handler(Some(move |_e| {
-            let _ = proxy_tray.send_event(DaemonEvent::TrayClick);
+        TrayIconEvent::set_event_handler(Some(move |e| {
+            let _ = proxy_tray.send_event(DaemonEvent::TrayClick(e));
         }));
         let proxy_menu = event_loop.create_proxy();
-        MenuEvent::set_event_handler(Some(Arc::new(move |_e| {
-            let _ = proxy_menu.send_event(DaemonEvent::MenuClick);
+        MenuEvent::set_event_handler(Some(Arc::new(move |e| {
+            let _ = proxy_menu.send_event(DaemonEvent::MenuClick(e));
         })));
 
         controller.spawn_background_poller();
@@ -321,24 +344,20 @@ mod platform {
                     DaemonEvent::OpenUpdateUi => {
                         let _ = ui_host.open_or_focus(&controller, true);
                     }
-                    DaemonEvent::TrayClick => {
-                        while let Ok(e) = TrayIconEvent::receiver().try_recv() {
-                            if matches!(
-                                e,
-                                TrayIconEvent::Click {
-                                    button: MouseButton::Left,
-                                    button_state: MouseButtonState::Up,
-                                    ..
-                                }
-                            ) {
-                                let _ = ui_host.open_or_focus(&controller, false);
+                    DaemonEvent::TrayClick(e) => {
+                        if matches!(
+                            e,
+                            TrayIconEvent::Click {
+                                button: MouseButton::Left,
+                                button_state: MouseButtonState::Up,
+                                ..
                             }
+                        ) {
+                            let _ = ui_host.open_or_focus(&controller, false);
                         }
                     }
-                    DaemonEvent::MenuClick => {
-                        while let Ok(e) = MenuEvent::receiver().try_recv() {
-                            controller.handle_tray_action(e.id().as_ref());
-                        }
+                    DaemonEvent::MenuClick(e) => {
+                        controller.handle_tray_action(e.id().as_ref());
                     }
                     DaemonEvent::Quit => {
                         ui_host.close_and_wait();
