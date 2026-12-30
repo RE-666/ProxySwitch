@@ -152,6 +152,50 @@ fn migrate_legacy_config_if_needed(path: &Path) {
     let _ = fs::copy(&legacy_path, path);
 }
 
+/// Remove inactive auto-discovered profiles accidentally bound to known non-proxy apps
+/// (e.g. Gemini / Codex OAuth callback listeners). Never removes active or builtin presets.
+pub fn cleanup_polluted_non_proxy_presets(
+    profiles: &mut Vec<ProxyProfile>,
+    current_sys: &SystemProxyState,
+) -> bool {
+    let active_id = find_matching_profile(profiles, current_sys, None);
+    let active_server = (current_sys.effective_mode == ProxyMode::Manual)
+        .then(|| {
+            let parsed = crate::proxy_win::parse_proxy_server(
+                &current_sys.proxy_server,
+                &current_sys.proxy_override,
+            );
+            format_proxy_server(&parsed).ok()
+        })
+        .flatten();
+    let before = profiles.len();
+    profiles.retain(|p| {
+        if p.builtin_direct || p.mode != ProxyMode::Manual {
+            return true;
+        }
+        if active_id.as_deref() == Some(p.id.as_str()) {
+            return true;
+        }
+        if let Some(ref srv) = active_server {
+            if crate::proxy_win::canonical_server_for_profile(p).as_deref() == Some(srv.as_str()) {
+                return true;
+            }
+        }
+        let Some(identity) = p.app_identity.as_ref() else {
+            return true;
+        };
+        let is_polluted = crate::vpn_scanner::is_known_non_proxy_app(
+            &identity.app_name,
+            identity.exe_path.as_deref(),
+        ) || crate::vpn_scanner::is_known_non_proxy_app(
+            &identity.core_name,
+            identity.exe_path.as_deref(),
+        );
+        !is_polluted
+    });
+    profiles.len() != before
+}
+
 /// Load config from disk, or initialize defaults (and auto-capture active system proxy if unmatched).
 pub fn load_or_init_config(path: &Path, current_sys: &SystemProxyState) -> AppConfig {
     migrate_legacy_config_if_needed(path);
@@ -161,6 +205,9 @@ pub fn load_or_init_config(path: &Path, current_sys: &SystemProxyState) -> AppCo
                 ensure_builtin_direct(&mut cfg.profiles);
                 if cfg.settings.poll_interval_secs == 0 {
                     cfg.settings.poll_interval_secs = 3;
+                }
+                if cleanup_polluted_non_proxy_presets(&mut cfg.profiles, current_sys) {
+                    let _ = save_config(path, &cfg);
                 }
                 return cfg;
             }
@@ -404,6 +451,70 @@ mod tests {
         assert!(loaded.profiles.iter().any(|p| p.id == "custom-1"));
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cleans_inactive_polluted_non_proxy_presets_only() {
+        use crate::models::AppIdentity;
+
+        let mut profiles = default_profiles();
+        profiles.push(ProxyProfile {
+            id: "polluted-gemini".to_string(),
+            name: "Gemini".to_string(),
+            description: "进程 Gemini.exe".to_string(),
+            color: "#0ea5e9".to_string(),
+            mode: ProxyMode::Manual,
+            manual: Some(ManualProxyConfig {
+                per_protocol: false,
+                host: "127.0.0.1".to_string(),
+                port: 54321,
+                bypass_list: DEFAULT_BYPASS_LIST.to_string(),
+                bypass_local: true,
+                ..Default::default()
+            }),
+            pac: None,
+            builtin_direct: false,
+            app_identity: Some(AppIdentity {
+                app_key: "gemini".to_string(),
+                app_name: "Gemini".to_string(),
+                core_name: "Gemini.exe".to_string(),
+                exe_path: Some(r"C:\Users\u\AppData\Local\Google\Gemini\Gemini.exe".to_string()),
+            }),
+        });
+        profiles.push(ProxyProfile {
+            id: "active-codex".to_string(),
+            name: "codex".to_string(),
+            description: "进程 codex.exe".to_string(),
+            color: "#10b981".to_string(),
+            mode: ProxyMode::Manual,
+            manual: Some(ManualProxyConfig {
+                per_protocol: false,
+                host: "127.0.0.1".to_string(),
+                port: 1455,
+                bypass_list: DEFAULT_BYPASS_LIST.to_string(),
+                bypass_local: true,
+                ..Default::default()
+            }),
+            pac: None,
+            builtin_direct: false,
+            app_identity: Some(AppIdentity {
+                app_key: "codex".to_string(),
+                app_name: "codex".to_string(),
+                core_name: "codex.exe".to_string(),
+                exe_path: Some(r"C:\Users\u\AppData\Local\OpenAI\Codex\codex.exe".to_string()),
+            }),
+        });
+        let sys = SystemProxyState {
+            proxy_enable: true,
+            proxy_server: "127.0.0.1:1455".to_string(),
+            proxy_override: String::new(),
+            auto_config_url: String::new(),
+            effective_mode: ProxyMode::Manual,
+        };
+        assert!(cleanup_polluted_non_proxy_presets(&mut profiles, &sys));
+        assert!(!profiles.iter().any(|p| p.id == "polluted-gemini"));
+        assert!(profiles.iter().any(|p| p.id == "active-codex"));
+        assert!(profiles.iter().any(|p| p.id == "clash-7890"));
     }
 
     #[test]

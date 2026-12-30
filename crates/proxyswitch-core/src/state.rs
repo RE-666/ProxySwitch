@@ -2,8 +2,9 @@
 use crate::models::AppSettings;
 use crate::models::{AppConfig, AppSnapshot, UiMode};
 use std::path::PathBuf;
+
 pub struct AppRuntimeState {
-    pub(crate) revision: u64,
+    pub revision: u64,
     pub config: AppConfig,
     pub config_path: PathBuf,
     pub last_snapshot: Option<AppSnapshot>,
@@ -11,11 +12,11 @@ pub struct AppRuntimeState {
 
 impl AppRuntimeState {
     // All config changes and writes to Windows are serialized by the same mutex.
-    pub(crate) fn invalidate_scans(&mut self) {
+    pub fn invalidate_scans(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    pub(crate) fn begin_scan(&mut self) -> Result<u64, String> {
+    pub fn begin_scan(&mut self) -> Result<u64, String> {
         if self.config.settings.ui_mode != UiMode::Simple {
             return Err("已退出简易模式".into());
         }
@@ -23,7 +24,7 @@ impl AppRuntimeState {
         Ok(self.revision)
     }
 
-    pub(crate) fn check_scan(&self, ticket: u64) -> Result<(), String> {
+    pub fn check_scan(&self, ticket: u64) -> Result<(), String> {
         if self.config.settings.ui_mode == UiMode::Simple && self.revision == ticket {
             Ok(())
         } else {

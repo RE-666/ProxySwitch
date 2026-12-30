@@ -65,6 +65,12 @@ fn looks_like_clash_or_web_api(body: &str) -> bool {
         || lower.contains("\"message\":\"unauthorized\"")
         || lower.contains("<!doctype html")
         || lower.contains("<html")
+        || lower.contains("state param")
+        || lower.contains("missing state")
+        || lower.contains("authorization failed")
+        || lower.contains("invalid_request")
+        || lower.contains("oauth")
+        || lower.contains("callback")
 }
 
 fn probe_http_proxy(port: u16, known_http_tool: bool, already_socks5: bool) -> bool {
@@ -82,13 +88,18 @@ fn probe_http_proxy(port: u16, known_http_tool: bool, already_socks5: bool) -> b
         return false;
     }
 
-    // Extra verification to filter out ordinary local HTTP/WebUI servers that reply 400/403 on CONNECT.
+    // Require a valid follow-up GET / response for unknown non-SOCKS5 listeners so
+    // one-shot OAuth callback servers that close after CONNECT are never misclassified.
     if !already_socks5 && !known_http_tool {
-        let get_req = b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
-        if let Some((get_code, get_body)) = send_http_request(port, get_req) {
-            if get_code == 200 || get_code == 401 || looks_like_clash_or_web_api(&get_body) {
-                return false;
-            }
+        let Some((get_code, get_body)) =
+            send_http_request(port, b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        else {
+            return false;
+        };
+        if matches!(get_code, 200 | 301 | 302 | 303 | 307 | 308 | 401 | 404)
+            || looks_like_clash_or_web_api(&get_body)
+        {
+            return false;
         }
     }
 
@@ -172,5 +183,20 @@ mod tests {
         });
         assert_eq!(probe_proxy_protocol(api_port, false), None);
         let _ = api_handle.join();
+
+        // 4. Mock one-shot OAuth callback server returning 400 missing state param then closing.
+        let oauth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let oauth_port = oauth_listener.local_addr().unwrap().port();
+        let oauth_handle = std::thread::spawn(move || {
+            if let Ok(mut s) = oauth_listener.incoming().next().unwrap() {
+                let mut buf = [0u8; 256];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(
+                    b"HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\n\r\nAuthorization failed: missing state param",
+                );
+            }
+        });
+        assert_eq!(probe_proxy_protocol(oauth_port, false), None);
+        let _ = oauth_handle.join();
     }
 }

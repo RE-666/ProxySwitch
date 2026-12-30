@@ -1,0 +1,8 @@
+[workspace]
+members = ["crates/proxyswitch-core", "src-lite", "src-tauri"]
+resolver = "2"
+
+[workspace.package]
+version = "0.4.0"
+edition = "2021"
+authors = ["ProxySwitch"]

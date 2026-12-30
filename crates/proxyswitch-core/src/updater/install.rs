@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::edition::AppEdition;
 use crate::updater::network::verify_existing_file_sha256;
 use crate::updater::version::validate_release_page_url;
 
@@ -42,9 +43,10 @@ fn is_dir_writable(dir: &Path) -> bool {
     }
 }
 
-pub fn detect_install_kind() -> InstallKind {
+pub fn detect_install_kind(edition: AppEdition) -> InstallKind {
     #[cfg(target_os = "windows")]
     {
+        let _ = edition;
         let Ok(exe) = std::env::current_exe() else {
             return InstallKind::ManualOnly;
         };
@@ -59,6 +61,9 @@ pub fn detect_install_kind() -> InstallKind {
 
     #[cfg(target_os = "macos")]
     {
+        if edition == AppEdition::Lite {
+            return InstallKind::ManualOnly;
+        }
         if cfg!(target_arch = "aarch64") || cfg!(target_arch = "x86_64") {
             InstallKind::MacosDmg
         } else {
@@ -68,6 +73,9 @@ pub fn detect_install_kind() -> InstallKind {
 
     #[cfg(target_os = "linux")]
     {
+        if edition == AppEdition::Lite {
+            return InstallKind::ManualOnly;
+        }
         if cfg!(target_arch = "x86_64") {
             if std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty()) {
                 InstallKind::LinuxAppImage
@@ -81,15 +89,21 @@ pub fn detect_install_kind() -> InstallKind {
 
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
+        let _ = edition;
         InstallKind::ManualOnly
     }
 }
 
-pub fn expected_asset_name(kind: InstallKind, version: &str) -> Option<String> {
-    match kind {
-        InstallKind::WindowsPortable => Some("ProxySwitch.exe".to_string()),
-        InstallKind::WindowsNsis => Some("ProxySwitch_setup.exe".to_string()),
-        InstallKind::MacosDmg => {
+pub fn expected_asset_name(
+    edition: AppEdition,
+    kind: InstallKind,
+    version: &str,
+) -> Option<String> {
+    let stem = edition.binary_stem();
+    match (edition, kind) {
+        (_, InstallKind::WindowsPortable) => Some(format!("{}.exe", stem)),
+        (_, InstallKind::WindowsNsis) => Some(format!("{}_setup.exe", stem)),
+        (AppEdition::Classic, InstallKind::MacosDmg) => {
             if cfg!(target_arch = "aarch64") {
                 Some(format!("ProxySwitch_{}_aarch64.dmg", version))
             } else if cfg!(target_arch = "x86_64") {
@@ -98,9 +112,13 @@ pub fn expected_asset_name(kind: InstallKind, version: &str) -> Option<String> {
                 None
             }
         }
-        InstallKind::LinuxAppImage => Some(format!("ProxySwitch_{}_amd64.AppImage", version)),
-        InstallKind::LinuxDeb => Some(format!("ProxySwitch_{}_amd64.deb", version)),
-        InstallKind::ManualOnly => None,
+        (AppEdition::Classic, InstallKind::LinuxAppImage) => {
+            Some(format!("ProxySwitch_{}_amd64.AppImage", version))
+        }
+        (AppEdition::Classic, InstallKind::LinuxDeb) => {
+            Some(format!("ProxySwitch_{}_amd64.deb", version))
+        }
+        _ => None,
     }
 }
 
@@ -416,33 +434,52 @@ mod tests {
     }
 
     #[test]
-    fn maps_expected_asset_names_for_all_install_kinds() {
+    fn maps_expected_asset_names_for_classic_and_lite_editions() {
         assert_eq!(
-            expected_asset_name(InstallKind::WindowsPortable, "0.3.0"),
+            expected_asset_name(AppEdition::Classic, InstallKind::WindowsPortable, "0.4.0"),
             Some("ProxySwitch.exe".to_string())
         );
         assert_eq!(
-            expected_asset_name(InstallKind::WindowsNsis, "0.3.0"),
+            expected_asset_name(AppEdition::Classic, InstallKind::WindowsNsis, "0.4.0"),
             Some("ProxySwitch_setup.exe".to_string())
         );
         assert_eq!(
-            expected_asset_name(InstallKind::LinuxAppImage, "0.3.0"),
-            Some("ProxySwitch_0.3.0_amd64.AppImage".to_string())
+            expected_asset_name(AppEdition::Lite, InstallKind::WindowsPortable, "0.4.0"),
+            Some("ProxySwitch-Lite.exe".to_string())
         );
         assert_eq!(
-            expected_asset_name(InstallKind::LinuxDeb, "0.3.0"),
-            Some("ProxySwitch_0.3.0_amd64.deb".to_string())
+            expected_asset_name(AppEdition::Lite, InstallKind::WindowsNsis, "0.4.0"),
+            Some("ProxySwitch-Lite_setup.exe".to_string())
         );
-        assert_eq!(expected_asset_name(InstallKind::ManualOnly, "0.3.0"), None);
+        assert_eq!(
+            expected_asset_name(AppEdition::Lite, InstallKind::MacosDmg, "0.4.0"),
+            None
+        );
+        assert_eq!(
+            expected_asset_name(AppEdition::Lite, InstallKind::LinuxAppImage, "0.4.0"),
+            None
+        );
+        assert_eq!(
+            expected_asset_name(AppEdition::Classic, InstallKind::LinuxAppImage, "0.4.0"),
+            Some("ProxySwitch_0.4.0_amd64.AppImage".to_string())
+        );
+        assert_eq!(
+            expected_asset_name(AppEdition::Classic, InstallKind::LinuxDeb, "0.4.0"),
+            Some("ProxySwitch_0.4.0_amd64.deb".to_string())
+        );
+        assert_eq!(
+            expected_asset_name(AppEdition::Classic, InstallKind::ManualOnly, "0.4.0"),
+            None
+        );
         if cfg!(target_arch = "aarch64") {
             assert_eq!(
-                expected_asset_name(InstallKind::MacosDmg, "0.3.0"),
-                Some("ProxySwitch_0.3.0_aarch64.dmg".to_string())
+                expected_asset_name(AppEdition::Classic, InstallKind::MacosDmg, "0.4.0"),
+                Some("ProxySwitch_0.4.0_aarch64.dmg".to_string())
             );
         } else if cfg!(target_arch = "x86_64") {
             assert_eq!(
-                expected_asset_name(InstallKind::MacosDmg, "0.3.0"),
-                Some("ProxySwitch_0.3.0_x64.dmg".to_string())
+                expected_asset_name(AppEdition::Classic, InstallKind::MacosDmg, "0.4.0"),
+                Some("ProxySwitch_0.4.0_x64.dmg".to_string())
             );
         }
     }

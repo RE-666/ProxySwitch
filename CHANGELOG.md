@@ -1,5 +1,17 @@
 # ProxySwitch 更新记录
 
+## [0.4.0] 2026-12-30
+
+- **新增双进程低内存架构 `ProxySwitch-Lite`（保留现有高内存常驻 Tauri 版 `ProxySwitch`）**：
+  - 工程重构为 Cargo Workspace：抽离共享核心库 `crates/proxyswitch-core`（零 Tauri/WebView 依赖），同时驱动 `src-lite/`（`ProxySwitch-Lite.exe`）与 `src-tauri/`（`ProxySwitch.exe`），共用同一套 React 19 + CSS 前端（`src/`）、配置文件（`config.json` 版本 `1`）、跨版本单实例互斥锁与开机自启项。
+  - `ProxySwitch-Lite.exe` 采用**单 exe 双角色**设计：默认以纯 Rust 托盘守护进程运行（Windows 下使用原生 Win32 消息窗口，不初始化 `tao`/`wry`/WebView2）；点击托盘或二次启动时通过 `stdin`/`stdout` 带帧前缀 JSON-RPC 管道拉起自身 `--ui-window` 子进程渲染内嵌 `dist/`（零 TCP 端口占用、零外部攻击面）；关闭窗口（最小化到托盘）时立即退出 `--ui-window` 子进程并由操作系统 100% 回收 WebView2 进程树与内存。
+  - 自动更新器支持按形态标识（`AppEdition::Classic` / `AppEdition::Lite`）在同一 GitHub Release 中分别匹配 `ProxySwitch` 与 `ProxySwitch-Lite` 产物。
+- **同步合入后台扫描防本地 OAuth 回调误杀修复**（两版共同生效）：
+  - 引入两阶段精准扫描门禁（`should_probe_listener`），保留只读端口归属识别，主动探测前排除已知非代理桌面/AI/CLI/浏览器/IDE 进程（如 `Gemini`、`codex`、`claude`、`antigravity` 等）并要求正向代理特征。
+  - 收紧 HTTP 代理探测判定（拒绝 OAuth / `state param` / 重定向 / Web 响应，且在非 SOCKS5 非已知 HTTP 代理工具场景下要求 `GET /` 返回有效非 Web 响应）。
+  - 启动加载 `config.json` 时自动清理未激活且绑定到已知非代理应用的误判预设，不影响真实 VPN 与用户手动预设。
+- **隔离对比基准支持**：新增 `PROXYSWITCH_CONFIG_DIR` 与 `PROXYSWITCH_INSTANCE_KEY` 环境变量覆盖，并新增 `scripts/bench-memory.ps1` 用于同机隔离内存对比测试。
+
 ## [0.3.1] 2026-12-21
 
 - 将界面、系统托盘菜单、错误提示、测试断言及文档中的「傻瓜模式」统一更名为「简易模式」。

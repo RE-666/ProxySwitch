@@ -1,0 +1,32 @@
+[package]
+name = "proxy_switch_lite"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Low-memory dual-process ProxySwitch shell (pure Rust tray daemon + on-demand tao/wry UI window)"
+
+[[bin]]
+name = "ProxySwitch-Lite"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-winres = "0.3"
+
+[dependencies]
+proxyswitch_core = { path = "../crates/proxyswitch-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+tray-icon = "0.27"
+tao = "0.38"
+wry = "0.58"
+http = "1"
+png = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }

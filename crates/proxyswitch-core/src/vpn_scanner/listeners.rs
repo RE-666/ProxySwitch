@@ -332,8 +332,146 @@ pub(super) fn is_known_http_proxy_tool(text: &str) -> bool {
         .any(|k| lower.contains(k))
 }
 
+pub fn is_known_non_proxy_app(name: &str, exe_path: Option<&str>) -> bool {
+    let lower_name = name.trim().to_ascii_lowercase();
+    let base_name = lower_name.strip_suffix(".exe").unwrap_or(&lower_name);
+    const NON_PROXY_PROCS: &[&str] = &[
+        "gemini",
+        "codex",
+        "claude",
+        "cursor",
+        "antigravity",
+        "node",
+        "python",
+        "pythonw",
+        "java",
+        "javaw",
+        "dotnet",
+        "go",
+        "cargo",
+        "rustc",
+        "code",
+        "msedge",
+        "chrome",
+        "firefox",
+        "brave",
+        "electron",
+        "obsidian",
+        "slack",
+        "discord",
+        "teams",
+        "wechat",
+        "qq",
+        "dingtalk",
+        "feishu",
+        "lark",
+        "spotify",
+        "steam",
+        "onedrive",
+        "ollama",
+        "lmstudio",
+        "proxyswitch",
+        "proxyswitch-lite",
+    ];
+    if NON_PROXY_PROCS.iter().any(|p| base_name == *p)
+        || base_name.starts_with("language_server")
+    {
+        return true;
+    }
+
+    if let Some(path) = exe_path {
+        let p = path.to_ascii_lowercase().replace('/', "\\");
+        const NON_PROXY_PATHS: &[&str] = &[
+            "\\google\\gemini\\",
+            "\\openai\\codex\\",
+            "\\anthropic\\",
+            "\\cursor\\",
+            "\\vscode\\",
+            "\\microsoft vs code\\",
+        ];
+        if NON_PROXY_PATHS.iter().any(|seg| p.contains(seg)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_common_proxy_port(port: u16) -> bool {
+    matches!(
+        port,
+        1080..=1089
+            | 2080..=2081
+            | 4780..=4782
+            | 7890..=7899
+            | 8080
+            | 8118
+            | 8888
+            | 9050
+            | 9090
+            | 10808..=10815
+            | 20170..=20172
+            | 28910..=28919
+            | 33210..=33215
+            | 51837
+    )
+}
+
+fn is_oem_proxy_core_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    stem.ends_with("core")
+        && stem.len() > 4
+        && !matches!(stem, "core" | "netcore" | "webviewcore" | "crashcore")
+}
+
+fn matches_existing_non_polluted_manual_port(port: u16, existing_profiles: &[ProxyProfile]) -> bool {
+    existing_profiles.iter().any(|profile| {
+        if profile.builtin_direct || profile.mode != ProxyMode::Manual {
+            return false;
+        }
+        if let Some(id) = profile.app_identity.as_ref() {
+            if is_known_non_proxy_app(&id.app_name, id.exe_path.as_deref())
+                || is_known_non_proxy_app(&id.core_name, id.exe_path.as_deref())
+            {
+                return false;
+            }
+        } else if is_known_non_proxy_app(&profile.name, None) {
+            return false;
+        }
+        let Some(m) = profile.manual.as_ref() else {
+            return false;
+        };
+        if !m.per_protocol {
+            m.port == port
+        } else {
+            m.http_port == Some(port) || m.https_port == Some(port) || m.socks_port == Some(port)
+        }
+    })
+}
+
+pub(super) fn should_probe_listener(
+    item: &ListeningPort,
+    existing_profiles: &[ProxyProfile],
+) -> bool {
+    if should_skip_listener(item) {
+        return false;
+    }
+    if is_known_non_proxy_app(&item.process_name, item.exe_path.as_deref()) {
+        return false;
+    }
+    let combined = format!(
+        "{} {}",
+        item.process_name,
+        item.exe_path.as_deref().unwrap_or_default()
+    );
+    is_known_vpn_keyword(&combined)
+        || is_oem_proxy_core_name(&item.process_name)
+        || is_common_proxy_port(item.port)
+        || matches_existing_non_polluted_manual_port(item.port, existing_profiles)
+}
+
 pub(super) fn should_skip_listener(item: &ListeningPort) -> bool {
-    if item.pid == 0 || item.pid == 4 {
+    if item.pid == 0 || item.pid == 4 || item.pid == std::process::id() {
         return true;
     }
     if matches!(item.port, 135 | 139 | 445 | 5040 | 5357 | 7680) {
@@ -364,6 +502,7 @@ pub(super) fn should_skip_listener(item: &ListeningPort) -> bool {
         "com.docker.backend",
         "wslrelay",
         "proxyswitch",
+        "proxyswitch-lite",
         "antigravity",
     ];
     if SKIP_PROCS.iter().any(|p| base_name == *p) || base_name.starts_with("language_server") {
@@ -380,4 +519,103 @@ pub(super) fn should_skip_listener(item: &ListeningPort) -> bool {
     }
 
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listener(name: &str, exe: Option<&str>, port: u16) -> ListeningPort {
+        ListeningPort {
+            pid: 12345,
+            port,
+            process_name: name.to_string(),
+            exe_path: exe.map(|s| s.to_string()),
+        }
+    }
+
+    #[test]
+    fn skips_oauth_apps_and_requires_positive_proxy_evidence() {
+        // Known non-proxy desktop/AI/CLI apps must never be actively probed even on common ports.
+        assert!(!should_probe_listener(
+            &listener(
+                "Gemini.exe",
+                Some(r"C:\Users\u\AppData\Local\Google\Gemini\Gemini.exe"),
+                7890
+            ),
+            &[]
+        ));
+        assert!(!should_probe_listener(
+            &listener(
+                "codex.exe",
+                Some(r"C:\Users\u\AppData\Local\OpenAI\Codex\codex.exe"),
+                1455
+            ),
+            &[]
+        ));
+        // Random ephemeral port with no proxy evidence must not be probed.
+        assert!(!should_probe_listener(&listener("randomapp.exe", None, 41234), &[]));
+        // Real proxy evidence is allowed.
+        assert!(should_probe_listener(
+            &listener("FlClashCore.exe", Some(r"D:\FlClash\FlClashCore.exe"), 7890),
+            &[]
+        ));
+        assert!(should_probe_listener(
+            &listener("wandacloudCore.exe", None, 28911),
+            &[]
+        ));
+    }
+
+    #[test]
+    fn allows_non_polluted_manual_profile_port_only() {
+        let valid_manual = ProxyProfile {
+            id: "u1".to_string(),
+            name: "Custom Proxy".to_string(),
+            description: String::new(),
+            color: "#0ea5e9".to_string(),
+            mode: ProxyMode::Manual,
+            manual: Some(ManualProxyConfig {
+                per_protocol: false,
+                host: "127.0.0.1".to_string(),
+                port: 12345,
+                bypass_list: DEFAULT_BYPASS_LIST.to_string(),
+                bypass_local: true,
+                ..Default::default()
+            }),
+            pac: None,
+            builtin_direct: false,
+            app_identity: None,
+        };
+        let polluted = ProxyProfile {
+            id: "u2".to_string(),
+            name: "Gemini".to_string(),
+            description: String::new(),
+            color: "#0ea5e9".to_string(),
+            mode: ProxyMode::Manual,
+            manual: Some(ManualProxyConfig {
+                per_protocol: false,
+                host: "127.0.0.1".to_string(),
+                port: 54321,
+                bypass_list: DEFAULT_BYPASS_LIST.to_string(),
+                bypass_local: true,
+                ..Default::default()
+            }),
+            pac: None,
+            builtin_direct: false,
+            app_identity: Some(AppIdentity {
+                app_key: "gemini".to_string(),
+                app_name: "Gemini".to_string(),
+                core_name: "Gemini.exe".to_string(),
+                exe_path: Some(r"C:\Users\u\AppData\Local\Google\Gemini\Gemini.exe".to_string()),
+            }),
+        };
+        assert!(should_probe_listener(
+            &listener("custom.exe", None, 12345),
+            &[valid_manual.clone(), polluted.clone()]
+        ));
+        assert!(!should_probe_listener(
+            &listener("other.exe", None, 54321),
+            &[valid_manual, polluted]
+        ));
+    }
 }

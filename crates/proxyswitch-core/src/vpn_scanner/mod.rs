@@ -25,7 +25,10 @@ mod probe;
 mod profiles;
 use assemble::assemble_discovered_vpns;
 use config_files::scan_installed_configs;
-use listeners::{enumerate_local_listeners, is_known_http_proxy_tool, should_skip_listener};
+pub use listeners::is_known_non_proxy_app;
+use listeners::{
+    enumerate_local_listeners, is_known_http_proxy_tool, should_probe_listener, should_skip_listener,
+};
 use probe::probe_proxy_protocol;
 use profiles::{build_manual_profile, resolve_ports_and_protocol};
 #[derive(Debug, Clone)]
@@ -117,12 +120,18 @@ pub fn scan_vpns_with_owners(
     include_configs: bool,
 ) -> (ScanReport, Owners) {
     let (listeners, processes) = enumerate_local_listeners();
-    let candidates: Vec<ListeningPort> = listeners
+    let owned_listeners: Vec<ListeningPort> = listeners
         .into_iter()
         .filter(|l| !should_skip_listener(l))
         .collect();
+    let (owners, by_pid) = resolve_owners(&owned_listeners, &processes);
+    // Two-stage gate: keep read-only ownership above, but only actively probe
+    // ports belonging to plausible proxy processes so OAuth callbacks survive.
+    let candidates: Vec<ListeningPort> = owned_listeners
+        .into_iter()
+        .filter(|l| should_probe_listener(l, existing_profiles))
+        .collect();
     let scanned_listening_ports = candidates.len();
-    let (owners, by_pid) = resolve_owners(&candidates, &processes);
 
     let probed: Vec<(ListeningPort, ProbedPortKind)> = std::thread::scope(|scope| {
         let handles: Vec<_> = candidates

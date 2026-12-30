@@ -11,8 +11,9 @@ use crate::{
         apply_profile_to_system, canonical_server_for_profile, find_matching_profile,
         is_loopback_host, read_system_proxy,
     },
-    runtime::{resolve_active_proxy_owner, snapshot_from_probes},
-    vpn_scanner, AppRuntimeState,
+    controller::{resolve_active_proxy_owner, snapshot_from_probes},
+    state::AppRuntimeState,
+    vpn_scanner,
 };
 use std::{
     collections::{BTreeSet, HashMap},
@@ -272,14 +273,14 @@ fn resolve_running_vpns_from_scan(
     (running_vpns, config_dirty, probed)
 }
 
-pub(crate) struct SimpleScan {
+pub struct SimpleScan {
     owners: vpn_scanner::Owners,
     running: Vec<RunningVpnInfo>,
     dirty: bool,
     statuses: Vec<models::ProfileStatus>,
 }
 
-pub(crate) fn collect_simple_scan(config: &mut AppConfig) -> SimpleScan {
+pub fn collect_simple_scan(config: &mut AppConfig) -> SimpleScan {
     let (report, owners) = vpn_scanner::scan_vpns_with_owners(&config.profiles, false);
     let (running, dirty, statuses) = resolve_running_vpns_from_scan(config, report, &owners);
     SimpleScan {
@@ -290,7 +291,7 @@ pub(crate) fn collect_simple_scan(config: &mut AppConfig) -> SimpleScan {
     }
 }
 
-pub(crate) fn reconcile_simple_with_scan(
+pub fn reconcile_simple_with_scan(
     config: &mut AppConfig,
     config_path: &Path,
     scan: SimpleScan,
@@ -331,7 +332,7 @@ pub(crate) fn reconcile_simple_with_scan(
     snapshot_from_probes(config, running_vpns, &port_owners, statuses)
 }
 
-pub(crate) fn reconcile_simple_mode(state: &Mutex<AppRuntimeState>) -> Result<AppSnapshot, String> {
+pub fn reconcile_simple_mode(state: &Mutex<AppRuntimeState>) -> Result<AppSnapshot, String> {
     let (ticket, mut config) = {
         let mut guard = state.lock().map_err(|_| "状态锁异常".to_string())?;
         (guard.begin_scan()?, guard.config.clone())

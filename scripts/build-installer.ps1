@@ -16,9 +16,9 @@ if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
     throw "Invalid version in package.json: '$Version' (expected X.Y.Z)"
 }
 $ReleaseDir = Join-Path (Join-Path $ProjectRoot 'releases') "v$Version"
-$NsisDir = Join-Path $ProjectRoot 'src-tauri\target\release\bundle\nsis'
-$MsiDir = Join-Path $ProjectRoot 'src-tauri\target\release\bundle\msi'
-$BuiltExe = Join-Path $ProjectRoot 'src-tauri\target\release\ProxySwitch.exe'
+$NsisDir = Join-Path $ProjectRoot 'target\release\bundle\nsis'
+$MsiDir = Join-Path $ProjectRoot 'target\release\bundle\msi'
+$BuiltExe = Join-Path $ProjectRoot 'target\release\ProxySwitch.exe'
 $TauriCmd = Join-Path $ProjectRoot 'node_modules\.bin\tauri.cmd'
 
 if (-not (Test-Path $TauriCmd)) {

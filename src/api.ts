@@ -1,5 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppSettings,
   AppSnapshot,
@@ -11,6 +11,38 @@ import type {
   UiMode,
   UpdateState,
 } from "./types";
+
+interface LiteBridge {
+  invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  listen: <T>(
+    event: string,
+    cb: (event: { payload: T }) => void
+  ) => Promise<UnlistenFn>;
+}
+
+function getLiteBridge(): LiteBridge | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (window as unknown as { __psLiteBridge?: LiteBridge }).__psLiteBridge;
+}
+
+function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const bridge = getLiteBridge();
+  if (bridge) {
+    return bridge.invoke<T>(cmd, args);
+  }
+  return tauriInvoke<T>(cmd, args);
+}
+
+function listen<T>(
+  event: string,
+  cb: (event: { payload: T }) => void
+): Promise<UnlistenFn> {
+  const bridge = getLiteBridge();
+  if (bridge) {
+    return bridge.listen<T>(event, cb);
+  }
+  return tauriListen<T>(event, cb);
+}
 
 export const api = {
   getSnapshot: (): Promise<AppSnapshot> => invoke("get_snapshot"),

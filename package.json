@@ -1,16 +1,19 @@
 {
   "name": "proxy-switch",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "tauri": "tauri",
     "build:installer": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1",
+    "build:lite": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-lite.ps1",
+    "build:all": "npm run build:lite && npm run build:installer",
     "check:version": "node scripts/check-version.mjs",
     "prebuild:installer": "npm run check:version",
-    "clean:rust": "cargo clean --manifest-path src-tauri/Cargo.toml",
+    "prebuild:lite": "npm run check:version",
+    "clean:rust": "cargo clean",
     "test:ui": "node scripts/test-ui.mjs"
   },
   "dependencies": {

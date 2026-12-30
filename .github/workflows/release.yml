@@ -83,12 +83,35 @@ jobs:
 
       - name: Run Rust unit tests
         if: matrix.run_tests
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+        run: cargo test --workspace --locked --lib --bins
 
       - name: Build Tauri bundles
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Build Windows ProxySwitch-Lite
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }} -p proxy_switch_lite
+          $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $makensis = @("$env:LOCALAPPDATA\tauri\NSIS\makensis.exe", "C:\Program Files (x86)\NSIS\makensis.exe", "C:\Program Files\NSIS\makensis.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $makensis -and (Test-Path "$env:LOCALAPPDATA\tauri")) {
+            $makensis = Get-ChildItem "$env:LOCALAPPDATA\tauri" -Recurse -Filter "makensis.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $makensis) {
+            $cmd = Get-Command makensis.exe -ErrorAction SilentlyContinue
+            if ($cmd) { $makensis = $cmd.Source }
+          }
+          if (-not $makensis) { throw "makensis.exe not found" }
+          New-Item -ItemType Directory -Force -Path dist-artifacts | Out-Null
+          $liteExe = "target/${{ matrix.target }}/release/ProxySwitch-Lite.exe"
+          Copy-Item -Force $liteExe "dist-artifacts/ProxySwitch-Lite.exe"
+          $icon = (Resolve-Path "src-tauri/icons/icon.ico").Path
+          $out = (Join-Path (Resolve-Path "dist-artifacts").Path "ProxySwitch-Lite_setup.exe")
+          & $makensis "/DVERSION=$ver" "/DEXE_PATH=$((Resolve-Path $liteExe).Path)" "/DICON_PATH=$icon" "/DOUT_FILE=$out" "installer/proxyswitch-lite.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "Lite NSIS build failed ($LASTEXITCODE)" }
 
       - name: Collect macOS artifacts
         if: runner.os == 'macOS'
@@ -96,7 +119,7 @@ jobs:
         run: |
           VER=$(node -p "require('./package.json').version")
           mkdir -p dist-artifacts
-          DMG=$(find "src-tauri/target/${{ matrix.target }}/release/bundle/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)
+          DMG=$(find "target/${{ matrix.target }}/release/bundle/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)
           test -n "$DMG"
           cp "$DMG" "dist-artifacts/ProxySwitch_${VER}_${{ matrix.arch_label }}.dmg"
 
@@ -106,8 +129,8 @@ jobs:
         run: |
           VER=$(node -p "require('./package.json').version")
           mkdir -p dist-artifacts
-          DEB=$(find "src-tauri/target/${{ matrix.target }}/release/bundle/deb" -maxdepth 1 -name '*.deb' | head -n 1)
-          APPIMG=$(find "src-tauri/target/${{ matrix.target }}/release/bundle/appimage" -maxdepth 1 -name '*.AppImage' | head -n 1)
+          DEB=$(find "target/${{ matrix.target }}/release/bundle/deb" -maxdepth 1 -name '*.deb' | head -n 1)
+          APPIMG=$(find "target/${{ matrix.target }}/release/bundle/appimage" -maxdepth 1 -name '*.AppImage' | head -n 1)
           test -n "$DEB"
           test -n "$APPIMG"
           cp "$DEB" "dist-artifacts/ProxySwitch_${VER}_${{ matrix.arch_label }}.deb"
@@ -118,10 +141,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist-artifacts | Out-Null
-          $nsis = Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          $nsis = Get-ChildItem "target/${{ matrix.target }}/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
           if (-not $nsis) { throw "NSIS setup exe not found" }
           Copy-Item -Force $nsis.FullName "dist-artifacts/ProxySwitch_setup.exe"
-          $exe = "src-tauri/target/${{ matrix.target }}/release/ProxySwitch.exe"
+          $exe = "target/${{ matrix.target }}/release/ProxySwitch.exe"
           if (-not (Test-Path $exe)) { throw "Standalone ProxySwitch.exe not found" }
           Copy-Item -Force $exe "dist-artifacts/ProxySwitch.exe"
 

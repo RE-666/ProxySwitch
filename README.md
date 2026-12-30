@@ -3,10 +3,15 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0ea5e9.svg)](#)
 [![Tauri](https://img.shields.io/badge/Tauri-2.0-24C8DB.svg)](https://v2.tauri.app/)
 [![React](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev/)
-[![Version](https://img.shields.io/badge/Version-0.3.1-10b981.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-0.4.0-10b981.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-面向 **Windows / macOS / Linux** 的轻量级系统代理与 VPN 端口快切工具，基于 **Tauri 2 (Rust) + React 19 + TypeScript + Vite** 构建。
+面向 **Windows / macOS / Linux** 的轻量级系统代理与 VPN 端口快切工具，采用 **Cargo Workspace 共享核心（`crates/proxyswitch-core`）+ 双桌面壳 + 共享 React 19 / TypeScript / Vite 前端**：
+
+- **`ProxySwitch-Lite`（低内存双进程版，Windows 首期完整交付）**：单 exe 双角色（纯 Rust 托盘常驻 + 点击按需拉起 `--ui-window` `tao`+`wry` 子进程渲染内嵌 React+CSS，关窗即退出进程回收全部 WebView2 内存，零 TCP 端口占用）。
+- **`ProxySwitch`（高内存常驻 Tauri 2 版，全平台保留）**：关窗仅隐藏窗口实现秒开，覆盖 Windows / macOS / Linux 三端安装包。
+
+两版共用同一套 `config.json`（版本 `1`）、跨版本单实例互斥锁与开机自启项。
 
 在同时使用多种代理客户端（或命令行工具 / IDE）时，操作系统代理设置与 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量经常不同步，多个使用相同内核（如 `FlClashCore` / `mihomo`）的客户端也容易相互混淆。`ProxySwitch` 通过自动巡检、环境变量联动与软件级进程身份识别，解决这一整套切换与识别问题。
 
@@ -74,18 +79,21 @@ npm ci
 :: 2. 校验所有版本清单与更新日志一致性
 npm run check:version
 
-:: 3. 运行 Rust 单元测试（Windows 需先加载 vcvars64.bat）
-cargo test --locked --manifest-path src-tauri/Cargo.toml
+:: 3. 运行 Rust Workspace 单元测试（Windows 需先加载 vcvars64.bat）
+cargo test --workspace --locked --lib --bins
 
 :: 4. 构建前端与运行 UI 静态检查
 npm run build
 npm run test:ui
 
-:: 5. 本地仅构建独立可执行文件（当前主机平台）
-node_modules\.bin\tauri.cmd build --no-bundle
+:: 5. Windows 打包双进程低内存版 ProxySwitch-Lite（输出至 releases\v<version>\）
+npm run build:lite
 
-:: 6. Windows 本地打包独立版 + NSIS 安装包，输出至 releases\v<version>\（如需额外生成 MSI 请传 -IncludeMsi）
+:: 6. Windows 打包高内存常驻版 ProxySwitch（输出至 releases\v<version>\；如需 MSI 请传 -IncludeMsi）
 npm run build:installer
+
+:: 7. 隔离环境对比两版内存占用
+pwsh -NoProfile -File scripts/bench-memory.ps1
 ```
 
 > - 推送 `main`、推送 `v*` 标签或手动触发 GitHub Actions [release.yml](.github/workflows/release.yml) 会自动在云端同时构建 **macOS (`aarch64` / `x64` `.dmg`)**、**Linux (`x64` `.deb` / `.AppImage`)** 与 **Windows (`x64` NSIS / `.exe`)**。

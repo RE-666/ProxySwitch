@@ -2537,7 +2537,37 @@ dependencies = [
 
 [[package]]
 name = "proxy_switch"
-version = "0.3.1"
+version = "0.4.0"
+dependencies = [
+ "proxyswitch_core",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-single-instance",
+ "tokio",
+]
+
+[[package]]
+name = "proxy_switch_lite"
+version = "0.4.0"
+dependencies = [
+ "http",
+ "png",
+ "proxyswitch_core",
+ "serde",
+ "serde_json",
+ "tao",
+ "tauri-winres",
+ "tokio",
+ "tray-icon",
+ "windows-sys 0.59.0",
+ "wry",
+]
+
+[[package]]
+name = "proxyswitch_core"
+version = "0.4.0"
 dependencies = [
  "base64 0.21.7",
  "png",
@@ -2546,9 +2576,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "tauri",
- "tauri-build",
- "tauri-plugin-single-instance",
+ "tokio",
  "uuid",
  "windows-sys 0.59.0",
  "winreg 0.55.0",

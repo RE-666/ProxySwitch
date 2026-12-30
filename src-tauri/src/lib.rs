@@ -1,78 +1,80 @@
-mod app_identity;
-mod autostart;
-mod config_store;
-mod env_win;
-mod models;
-mod port_check;
-mod proxy_win;
 mod tray;
-mod vpn_scanner;
 
-mod commands;
-mod import_export;
-mod poller;
-mod runtime;
-mod settings_commands;
-mod simple_mode;
-mod state;
-mod tray_actions;
-mod updater;
+use std::sync::Arc;
 
-use config_store::load_or_init_config;
-use env_win::sync_env_with_system;
-use models::{ProxyMode, UiMode};
-use poller::spawn_background_poller;
-use proxy_win::read_system_proxy;
-use runtime::build_snapshot;
-use simple_mode::{collect_simple_scan, reconcile_simple_with_scan};
-use state::AppRuntimeState;
-use std::sync::Mutex;
+use proxyswitch_core::paths::{app_cache_dir, app_data_dir};
+use proxyswitch_core::tray_model::TrayVisualState;
+use proxyswitch_core::{AppEdition, CoreController, CoreEvent, EventSink};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Manager, WindowEvent};
-use tray::{build_tray_icon, rebuild_tray, TrayVisualState, MAIN_TRAY_ID};
-use tray_actions::show_main_window;
+use tauri::{Emitter, Manager, WindowEvent};
+use tray::{build_tray_icon, commands, rebuild_tray, show_main_window, ControllerState, MAIN_TRAY_ID};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let start_minimized = std::env::args().any(|arg| arg == "--minimized");
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let mut builder = tauri::Builder::default();
+    // Respect PROXYSWITCH_INSTANCE_KEY for isolated side-by-side benchmarking.
+    if proxyswitch_core::paths::instance_key_override().is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
-        }))
+        }));
+    }
+
+    builder
         .setup(move |app| {
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .map_err(|e| format!("无法获取应用数据目录: {}", e))?;
-            let config_path = data_dir.join("config.json");
+            let data_dir = app_data_dir()?;
+            let cache_dir = app_cache_dir()?;
+            let app_handle = app.handle().clone();
 
-            let sys = read_system_proxy().unwrap_or(crate::models::SystemProxyState {
-                proxy_enable: false,
-                proxy_server: String::new(),
-                proxy_override: String::new(),
-                auto_config_url: String::new(),
-                effective_mode: ProxyMode::Direct,
-            });
-            let mut config = load_or_init_config(&config_path, &sys);
-            let initial_snapshot = if config.settings.ui_mode == UiMode::Simple {
-                let report = collect_simple_scan(&mut config);
-                reconcile_simple_with_scan(&mut config, &config_path, report)?
-            } else {
-                if config.settings.sync_env_vars {
-                    let _ = sync_env_with_system(&sys);
+            let sink: EventSink = Arc::new(move |event| {
+                let handle = app_handle.clone();
+                match event {
+                    CoreEvent::SnapshotUpdated(snap) => {
+                        let _ = app_handle.run_on_main_thread(move || {
+                            if let Some(st) = handle.try_state::<ControllerState>() {
+                                if st.0.is_latest_snapshot(&snap) {
+                                    let update_state = st.0.get_update_state();
+                                    let _ = rebuild_tray(&handle, &snap, Some(&update_state));
+                                    let _ = handle.emit("state-updated", &snap);
+                                }
+                            }
+                        });
+                    }
+                    CoreEvent::UpdateStateChanged(update_state) => {
+                        let _ = app_handle.emit("update-state-changed", &update_state);
+                        let _ = app_handle.run_on_main_thread(move || {
+                            if let Some(st) = handle.try_state::<ControllerState>() {
+                                if let Some(snap) = st.0.last_snapshot() {
+                                    let _ = rebuild_tray(&handle, &snap, Some(&update_state));
+                                }
+                            }
+                        });
+                    }
+                    CoreEvent::OpenUpdateModal => {
+                        let _ = app_handle.emit("open-update-modal", ());
+                    }
+                    CoreEvent::ShowMainWindow => {
+                        let _ = app_handle.run_on_main_thread(move || {
+                            show_main_window(&handle);
+                        });
+                    }
+                    CoreEvent::RequestExit => {
+                        app_handle.exit(0);
+                    }
                 }
-                build_snapshot(&mut config, Vec::new())?
-            };
+            });
 
-            app.manage(Mutex::new(AppRuntimeState {
-                config,
-                config_path,
-                revision: 0,
-                last_snapshot: Some(initial_snapshot.clone()),
-            }));
+            let rt_handle = tauri::async_runtime::handle().inner().clone();
+            let (controller, initial_snapshot) = CoreController::bootstrap(
+                AppEdition::Classic,
+                data_dir,
+                cache_dir,
+                sink,
+                rt_handle,
+            )?;
 
-            app.manage(updater::UpdateManager::new());
+            app.manage(ControllerState(Arc::clone(&controller)));
 
             let _tray = TrayIconBuilder::with_id(MAIN_TRAY_ID)
                 .icon(build_tray_icon(TrayVisualState::Direct))
@@ -89,11 +91,14 @@ pub fn run() {
                     }
                 })
                 .on_menu_event(|app, event| {
-                    tray_actions::handle_menu(app, event.id().as_ref());
+                    if let Some(st) = app.try_state::<ControllerState>() {
+                        st.0.handle_tray_action(event.id().as_ref());
+                    }
                 })
                 .build(app)?;
 
-            let _ = rebuild_tray(app.handle(), &initial_snapshot);
+            let init_update = controller.get_update_state();
+            let _ = rebuild_tray(app.handle(), &initial_snapshot, Some(&init_update));
 
             if start_minimized {
                 if let Some(win) = app.get_webview_window("main") {
@@ -101,16 +106,16 @@ pub fn run() {
                 }
             }
 
-            spawn_background_poller(app.handle().clone());
-            updater::spawn_update_scheduler(app.handle().clone());
+            controller.spawn_background_poller();
+            controller.spawn_update_scheduler();
             Ok(())
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.app_handle().state::<Mutex<AppRuntimeState>>();
-                let minimize = state
-                    .lock()
-                    .map(|g| g.config.settings.minimize_to_tray)
+                let minimize = window
+                    .app_handle()
+                    .try_state::<ControllerState>()
+                    .and_then(|st| st.0.runtime().lock().ok().map(|g| g.config.settings.minimize_to_tray))
                     .unwrap_or(true);
                 if minimize {
                     api.prevent_close();
@@ -126,22 +131,22 @@ pub fn run() {
             commands::duplicate_profile,
             commands::import_from_system,
             commands::test_profile_ports,
-            settings_commands::update_settings,
-            settings_commands::set_ui_mode,
-            settings_commands::reconcile_simple_now,
-            settings_commands::sync_env_now,
-            settings_commands::clear_env_vars,
-            import_export::export_profiles_dialog,
-            import_export::import_profiles_dialog,
-            import_export::scan_vpns,
-            import_export::import_discovered_profiles,
+            commands::update_settings,
+            commands::set_ui_mode,
+            commands::reconcile_simple_now,
+            commands::sync_env_now,
+            commands::clear_env_vars,
+            commands::export_profiles_dialog,
+            commands::import_profiles_dialog,
+            commands::scan_vpns,
+            commands::import_discovered_profiles,
             commands::quit_app,
-            updater::get_update_state,
-            updater::check_for_update,
-            updater::download_update_now,
-            updater::install_downloaded_update,
-            updater::skip_update_version,
-            updater::open_update_release_page,
+            commands::get_update_state,
+            commands::check_for_update,
+            commands::download_update_now,
+            commands::install_downloaded_update,
+            commands::skip_update_version,
+            commands::open_update_release_page,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ProxySwitch");
